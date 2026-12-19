@@ -99,6 +99,10 @@ export default defineConfig(() => {
     },
     test: {
       environment: 'node',
+      // Firestore rules tests need a running emulator and have their own
+      // runner (`npm run test:rules` / vitest.rules.config.js). Excluded here
+      // so the app suite does not try to run them without one.
+      exclude: ['**/node_modules/**', '**/dist/**', 'tests/rules/**'],
     },
   }
 })

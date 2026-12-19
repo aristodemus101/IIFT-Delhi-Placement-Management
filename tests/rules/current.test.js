@@ -254,6 +254,18 @@ describe('outreachContacts — the data/page split (docs/IAM.md §2.3)', () => {
     await assertSucceeds(as('u1').doc('outreachContacts/c1').get())
   })
 
+  // Ties the rules to the constant the client reads, so widening or narrowing
+  // one without the other fails here instead of at runtime.
+  it('read access matches OUTREACH_DATA_READERS in permissions.js exactly', async () => {
+    const { OUTREACH_DATA_READERS } = await import('../../src/lib/permissions.js')
+    await seedDoc(env, 'outreachContacts/c1', { name: 'X' })
+    for (const role of LEGACY_ROLES) {
+      await seedRole(env, `r-${role}`, role)
+      const op = as(`r-${role}`).doc('outreachContacts/c1').get()
+      await (OUTREACH_DATA_READERS.includes(role) ? assertSucceeds(op) : assertFails(op))
+    }
+  })
+
   it.each(LEGACY_ROLES)('%s write matches hasRole()', async (role) => {
     await seedRole(env, 'u1', role)
     const op = as('u1').doc('outreachContacts/new').set({ name: 'X' })

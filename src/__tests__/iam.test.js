@@ -19,7 +19,7 @@ import {
 } from '../lib/iam.js'
 import {
   PAGE_ACCESS, ACTION_ACCESS, FIELD_DEFAULTS,
-  ROLES as LEGACY_ROLES, ROLE_LABELS as LEGACY_LABELS,
+  ROLES as LEGACY_ROLES, ROLE_LABELS as LEGACY_LABELS, OUTREACH_DATA_READERS,
 } from '../lib/permissions.js'
 
 // The normative matrix, written out independently of how iam.js composes it.
@@ -294,8 +294,11 @@ describe('parity with the existing permissions.js', () => {
     })
 
   it('models outreach DATA access as the rules do, not as PAGE_ACCESS does', () => {
-    // firestore.rules: outreachContacts read == hasAnyRole()
-    for (const role of LEGACY_ONLY) {
+    // firestore.rules: outreachContacts read == hasAnyRole(). permissions.js
+    // now states that as data (OUTREACH_DATA_READERS) instead of only in a
+    // comment, and the scope model must agree with it.
+    expect([...OUTREACH_DATA_READERS].sort()).toEqual([...LEGACY_ONLY].sort())
+    for (const role of OUTREACH_DATA_READERS) {
       expect(hasScope({ role }, SCOPES.OUTREACH_READ)).toBe(true)
     }
     // ...while writing stays admin + committee (hasRole()), so TPO/faculty

@@ -16,9 +16,25 @@ export const PAGE_ACCESS = {
   admin:      ['admin'],
   tpo:        ['admin', 'tpo', 'faculty_coordinator'],
   intel:      ['admin', 'committee', 'tpo', 'faculty_coordinator'],
+  // Outreach: admin + committee by default. tpo / faculty_coordinator are NOT
+  // in the default set but CAN be granted this page from the Team Access grid
+  // — firestore.rules deliberately allows hasAnyRole() to READ
+  // outreachContacts so that grant works without their reads erroring. The
+  // page being off by default while the data is readable is intentional, not
+  // an oversight: granting the tab is a decision, and writing contacts
+  // (hasRole) plus spending Apollo credits (enrichContacts, enforced
+  // server-side in the Cloud Function) stay admin + committee regardless of
+  // any grid toggle. tests/rules/current.test.js pins both halves.
   outreach:   ['admin', 'committee'],
   about:      ['admin', 'committee', 'tpo', 'faculty_coordinator'],
 }
+
+// Roles that may READ outreach contact data. Mirrors hasAnyRole() in
+// firestore.rules for /outreachContacts — kept as data so the Outreach page
+// can tell "you may see this list" from "you may edit it", and so a rules
+// change here is caught by a failing test rather than a runtime permission
+// error. Writing is ACTION_ACCESS.enrichContacts / hasRole().
+export const OUTREACH_DATA_READERS = ['admin', 'committee', 'tpo', 'faculty_coordinator']
 
 // ── Action permissions ────────────────────────────────────────────────────────
 export const ACTION_ACCESS = {
