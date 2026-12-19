@@ -176,9 +176,19 @@ Cloud Functions are deployed in region `asia-south1` (in `functions/index.js`):
 | Key | Display name | Home route |
 |-----|-------------|-----------|
 | `admin` | Admin | `/` (Dashboard) |
+| `convener` | Convener | `/` (Dashboard) |
+| `treasurer` | Treasurer | `/` (Dashboard) |
+| `assistant_convener` | Assistant to the Convener | `/` (Dashboard) |
 | `committee` | Committee Member | `/` (Dashboard) |
 | `tpo` | TPO | `/tpo` |
 | `faculty_coordinator` | Faculty Incharge | `/analytics` |
+
+The three PC offices (`convener`, `treasurer`, `assistant_convener`) hold
+**identical** permissions: every committee permission, plus approving
+placement changes, writing student records, managing intel and viewing the
+roster. They are separate roles for accountability and audit attribution, not
+as a power gradient. They do **not** get student deletion or financial figures
+— those stay `admin`-only. A PC role also carries a `groupId` (`PC2628`).
 
 **CRITICAL:** The internal role key `faculty_coordinator` is stored in Firebase and must NEVER be renamed. Only the display label changes. The display label is `'Faculty Incharge'` (changed from "Faculty Coordinator" — do not revert).
 
@@ -186,8 +196,54 @@ Cloud Functions are deployed in region `asia-south1` (in `functions/index.js`):
 Defined in `src/lib/roleConfig.js` → `MASTER_ADMIN_EMAILS`. Master admins bypass the allowlist and can toggle master-admin status on other admins. There can be multiple master admins.
 
 ### Permission system
-- `src/lib/permissions.js` — central source of truth: `PAGE_ACCESS`, `ACTION_ACCESS`, `FIELD_DEFAULTS`, `ROLE_LABELS`, `ROLES`, `CONFIGURABLE_ROLES`
-- `src/lib/usePermissions.js` — React hook wrapping the above; reads runtime config overrides from Firestore `/config/permissions`
+
+Authorization is **scope-based** — see **`docs/IAM.md`**, the normative
+reference. A role maps to a set of scopes (`students.write`,
+`placements.approve`, `financials.read`, …) and every check asks whether the
+caller holds the scope a thing needs.
+
+- `src/lib/iam.js` — the role → scope matrix, PC groups and tenure helpers.
+  Pure data, no Firebase. **The matrix lives in three places that tests keep
+  in sync**: here, `firestore.rules`, and `functions/iam.js`.
+- `src/lib/iamMap.js` — translates the legacy page/action/field keys to scopes.
+- `src/lib/permissions.js` — still the source for `PAGE_ACCESS`,
+  `ACTION_ACCESS`, `FIELD_DEFAULTS`, `PAGE_LABELS`, `CONFIGURABLE_ROLES` and
+  the Team Access grid. `ROLES` / `ROLE_LABELS` now come from `iam.js`.
+- `src/lib/usePermissions.js` — React hook. `canAccessPage` / `canDo` /
+  `fieldVisible` / `canSeeFinancials` keep their original signatures and
+  resolve through scopes; the three `/config/*` override docs still apply on
+  top, so the Team Access grid is unchanged.
+- `src/lib/usePcGroups.js` — PC cohorts; every write goes through a callable.
+- **`src/__tests__/iamParity.test.js` is the safety net**: it asserts the scope
+  engine agrees with the legacy tables for every pre-existing role across every
+  action, page and field. If you change the matrix and an existing role's
+  access moves, that test fails. Make the change on a new role, or assert it
+  deliberately in `iam.test.js`.
+
+### PC committees
+`pcGroups/{groupId}` (`PC2628` = 2026-2028). **Distinct from `batches/`** — a
+PC group says who *administers*, a batch says which students are administered.
+Groups are organisational + tenure only: being in `PC2628` does not restrict
+which data you see.
+
+- All writes go through `functions/iam.js` (`createPcGroup`,
+  `deactivatePcGroup`, `upsertMember`, `deactivateMember`).
+  `firestore.rules` denies client writes to `pcGroups` outright, so the
+  lockout guards and audit entries cannot be skipped.
+- Membership writes through `config/authorizedUsers` ({ emails[], roleMap{} }),
+  the allowlist `AuthContext` already reads on first login — so someone can be
+  added before they have ever signed in.
+- **The last active master admin cannot be removed**, by any path.
+- **Tenure is NOT enforced.** `tenureEnd` is stored and the UI flags a lapsed
+  cohort, but ending one is a manual action. See docs/IAM.md §5 R3.
+
+### Testing the rules
+`npm run test:rules` runs the Firestore rules + IAM callable tests against the
+emulator (needs a JDK: `brew install openjdk`, then
+`export JAVA_HOME=$(brew --prefix openjdk)`). `tests/rules/current.test.js` is
+a **characterization** suite — it pins what the rules did before the IAM
+rebuild, so a change that moves an existing role's access fails loudly. Run it
+before touching `firestore.rules`.
 - `src/lib/AuthContext.jsx` — provides `user`, `role`, `isMasterAdmin`, `authStatus` via context
 - **Master admin can only restrict field visibility further, never grant more than `admin`**
 - Page access is enforced both client-side (`PageGate` in `App.jsx`) and in Firestore security rules

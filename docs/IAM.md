@@ -202,9 +202,22 @@ Each phase ships independently, is reversible, and leaves the app working.
 - **Phase 3 — functions + bootstrap fix.** `functions/iam.js`; `roles/{uid}`
   create locked to `false`; `claimInvite` takes over sign-in bootstrap.
 - **Phase 4 — UI.** Officer roles and PC groups in the Admin page: create a
-  cohort, add members with roles, end a tenure.
+  cohort, add members with roles, end a tenure. **Done.**
 - **Phase 5 — retire the old path.** Migrate the Team Access grid to scopes;
-  remove the parallel resolver once production confirms parity.
+  remove the parallel resolver once production confirms parity. *Not started —
+  the grid still drives `config/pageAccess` / `actionAccess` /
+  `rolePermissions` on the four original roles, which continue to work.*
+
+### Status
+
+Phases 0-4 are implemented and committed on `feature/iam-rebuild`. Nothing has
+been deployed: `firestore.rules` and `functions/iam.js` both need a deploy,
+**rules first**, before the Committees UI can do anything in production.
+
+The role grid does not yet offer the three officer roles as columns
+(`CONFIGURABLE_ROLES` is still `committee` / `faculty_coordinator` / `tpo`).
+Officers get their access from the scope matrix, so the grid is only needed to
+*override* it; adding them there is part of phase 5.
 
 Rules deploy before dependent app code at every step.
 
@@ -223,6 +236,8 @@ Rules deploy before dependent app code at every step.
 - **R4 — no rules tests exist in this repo.** 864 client tests, zero emulator
   tests, so `firestore.rules` is currently unverified. Phase 2 adds them;
   until then rule changes are the least-protected part of the system.
-- **R5 — 25 pre-existing test failures** in `layout.test.jsx` (`localStorage`
-  undefined under the configured jsdom environment). Unrelated to IAM;
-  recorded here so the baseline is not mistaken for rebuild breakage.
+- **R5 — 25 pre-existing test failures** in `layout.test.jsx` — *fixed in
+  phase 4.* Node 22 exposes an experimental global `localStorage` that is
+  undefined without `--localstorage-file`, and it shadows jsdom's, so
+  `window.localStorage` was undefined. Restored with a polyfill in
+  `src/__tests__/setupLocalStorage.js`, loaded via `setupFiles`.
