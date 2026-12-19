@@ -26,6 +26,11 @@ export const PAGE_ACCESS = {
   // server-side in the Cloud Function) stay admin + committee regardless of
   // any grid toggle. tests/rules/current.test.js pins both halves.
   outreach:   ['admin', 'committee'],
+  // Alum Base: the directory is shared reference, so every recognised role may
+  // open it. What differs is what they SEE — phone/email need alum.contacts,
+  // which tpo/faculty do not hold, and rules deny the contact subcollection
+  // outright rather than trusting the UI (docs/ALUM_BASE_PLAN.md §2).
+  alumbase:   ['admin', 'committee', 'tpo', 'faculty_coordinator'],
   about:      ['admin', 'committee', 'tpo', 'faculty_coordinator'],
 }
 
@@ -54,6 +59,18 @@ export const ACTION_ACCESS = {
   uploadIntel:        ['admin'],
   deleteIntel:        ['admin'],
   enrichContacts:     ['admin', 'committee'],
+  // Alum Base. The legacy table lists only the PRE-EXISTING roles, because
+  // iamParity.test.js compares the scope engine against this table for exactly
+  // those roles. The officer roles get these through OFFICER_SCOPES in iam.js;
+  // they are deliberately absent here, as this table predates them.
+  alumAssign:         ['admin', 'committee'],
+  alumContacts:       ['admin', 'committee'],
+  alumCalls:          ['admin', 'committee'],
+  alumComment:        ['admin', 'committee'],
+  alumDnc:            ['admin', 'committee'],
+  writeAlum:          ['admin'],
+  importAlum:         ['admin'],
+  exportAlum:         ['admin'],
 }
 
 // ── Field-level defaults ──────────────────────────────────────────────────────
@@ -96,6 +113,7 @@ export const PAGE_LABELS = {
   tpo:       'TPO Outreach',
   intel:     'Intel (Recruiter Intelligence)',
   outreach:  'Outreach (Contact Enrichment)',
+  alumbase:  'Alum Base (Alumni Directory)',
   about:     'About',
 }
 
@@ -118,7 +136,7 @@ export const ACTION_LABELS = {
 // (pendingChanges collection requires hasRole = admin|committee). Never expose
 // these to tpo/faculty_coordinator via the admin panel — it would always throw
 // a Firestore permissions error regardless of what pageAccess config says.
-export const CONFIGURABLE_PAGES   = ['roster', 'placed', 'activity', 'analytics', 'remapper', 'tpo', 'intel', 'outreach']
+export const CONFIGURABLE_PAGES   = ['roster', 'placed', 'activity', 'analytics', 'remapper', 'tpo', 'intel', 'outreach', 'alumbase']
 export const CONFIGURABLE_ACTIONS = ['proposePlace', 'proposeUnplace', 'proposeDelete', 'proposeImport', 'proposeClearAll', 'exportData', 'viewAllTpoData', 'writeIntel', 'uploadIntel', 'deleteIntel', 'enrichContacts']
 
 // Roles that can be toggled in the permission grid (admin is always locked on)

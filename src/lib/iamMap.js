@@ -33,6 +33,16 @@ export const ACTION_SCOPE = {
   uploadIntel: SCOPES.INTEL_UPLOAD,
   deleteIntel: SCOPES.INTEL_DELETE,
   enrichContacts: SCOPES.OUTREACH_ENRICH,
+  // Alum Base. alumContacts gates phone/email, which rules enforce separately
+  // via the contact subcollection — this key only decides what the UI offers.
+  alumAssign: SCOPES.ALUM_ASSIGN,
+  alumContacts: SCOPES.ALUM_CONTACTS,
+  alumCalls: SCOPES.ALUM_CALLS,
+  alumComment: SCOPES.ALUM_COMMENT,
+  alumDnc: SCOPES.ALUM_DNC,
+  writeAlum: SCOPES.ALUM_WRITE,
+  importAlum: SCOPES.ALUM_IMPORT,
+  exportAlum: SCOPES.ALUM_EXPORT,
 }
 
 // ── Page → scope ─────────────────────────────────────────────────────────────
@@ -59,6 +69,7 @@ export const PAGE_SCOPE = {
   // is off by default and granted from the Team Access grid. See
   // OUTREACH_DATA_READERS in permissions.js and docs/IAM.md §2.3.
   outreach: null,
+  alumbase: SCOPES.ALUM_READ,
   about: null,
 }
 
