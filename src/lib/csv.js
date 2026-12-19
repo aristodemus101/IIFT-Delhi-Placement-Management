@@ -5,20 +5,6 @@ import Papa from 'papaparse'
 // actually opens an Excel file or triggers an Excel export.
 const getXLSX = () => import('xlsx')
 
-export function parseCSVFile(file, meta = {}) {
-  return new Promise((resolve, reject) => {
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: r => {
-        const rows = Array.isArray(r.data) ? r.data.map(row => attachMeta(row, meta)) : []
-        resolve(rows)
-      },
-      error: reject
-    })
-  })
-}
-
 export async function parseDataFile(file, meta = {}) {
   const ext = (file.name.split('.').pop() || '').toLowerCase()
 

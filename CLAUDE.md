@@ -25,6 +25,34 @@ npm run preview   # preview production build locally
 
 Dev server runs on `localhost` → always hits **staging** Firebase. Never test destructive operations against production.
 
+### Node / npm toolchain (read before touching dependencies)
+
+**CI runs Node 22** (all three workflows). This is a hard floor, not a preference:
+`firebase-tools` v16+ refuses to run on Node 20 (`Firebase CLI v16.x is
+incompatible with Node.js v20.x`), so the deploy step fails even when build
+passes. Cloud Functions also run `nodejs22`.
+
+**Generate `package-lock.json` with npm 10.8.2 (Node 20's npm), not npm 11.**
+npm 11 drops `"optional": true` from 26 of the 49 `@esbuild/*` platform
+packages, so `npm ci` then fails on the Linux runner with:
+
+```
+npm error code EBADPLATFORM
+npm error notsup Unsupported platform for @esbuild/netbsd-arm64
+```
+
+The lockfile is `lockfileVersion: 3` and installs fine under Node 22's npm
+10.9.9 — only *generation* is version-sensitive. After regenerating, verify
+with the command CI actually runs:
+
+```bash
+npm ci && npm run build && npx vitest run
+```
+
+(Node 22 + npm 11 cannot build the tree at all — arborist throws
+`Cannot read properties of null (reading 'edgesOut')` on vitest's optional
+`@napi-rs/canvas` peer.)
+
 ---
 
 ## Deploy Flow
@@ -338,6 +366,7 @@ src/
     analytics/
       TpoAnalytics.jsx
       PlacementTrends.jsx    # Timeline / heatmap / tally / projections
+      ApolloUsage.jsx        # Per-user Apollo credit spend (email vs phone)
     intel/
       IntelTable.jsx         # Dense sortable table view
       CompanyDrawer.jsx      # Right-side detail panel (Overview/IIFT History/All Records/POC)
@@ -925,5 +954,5 @@ Never complete medium or high-risk work without a self-review.
 - Branch: `main` (single branch, push directly)
 - Always stage specific files — never `git add -A`
 - Commit message format: short imperative title, then body if needed
-- Co-author line: `Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>`
+- Co-author line: `Co-Authored-By: Claude <noreply@anthropic.com>` (use the model actually used, e.g. `Claude Opus 5`)
 - Deploy to staging before production; never push to production without explicit user confirmation

@@ -7,8 +7,6 @@ import {
 import { db } from './firebase'
 import { normalizeActivityType } from '../config/activityTaxonomy'
 
-export const OPP_STATUS = ['open', 'shortlisted', 'interviewing', 'closed']
-
 export const STAGE_TYPES = {
   opportunity:       'Opportunity Posted',
   ppt:               'Pre-Placement Talk',

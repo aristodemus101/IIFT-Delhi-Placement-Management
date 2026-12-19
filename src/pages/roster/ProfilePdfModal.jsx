@@ -3,7 +3,7 @@ import { Btn, Modal, Badge } from '../../components/UI'
 import { buildStudentProfile, profileToText } from '../../lib/studentProfile'
 import { downloadProfileCard } from '../../lib/profileCardCanvas'
 import { getVal } from '../../lib/columns'
-import { FileDown, Download, Copy, Check } from 'lucide-react'
+import { Download, Copy, Check } from 'lucide-react'
 
 // Downloads a clean profile-card PNG per selected candidate. Replaces the old
 // window.print() approach, which broke on mobile and clipped pages. Canvas
@@ -94,4 +94,3 @@ export default function ProfilePdfModal({ open, onClose, students }) {
   )
 }
 
-export const ProfilePdfTriggerIcon = FileDown

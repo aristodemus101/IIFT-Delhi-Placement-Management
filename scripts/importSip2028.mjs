@@ -1,0 +1,223 @@
+// One-off: apply Summer (SIP) placement status for batch 2028 (IB + BA) from
+// "Placement_Status_SIP_2026-2028 (1).xlsx" onto EXISTING student docs.
+//
+// Matches live students by official email (primary) then roll+cohort (fallback).
+// NEVER creates a student doc — unmatched rows are reported, not inserted.
+// Writes only the four placement fields (_placed_summer, _placement_summer,
+// and leaves _placed_final / _placement_final untouched). SIP bio columns are
+// NEVER written onto the student doc (invariant #7).
+//
+// DRY-RUN BY DEFAULT. Nothing is written unless --commit is passed.
+//
+// Usage:
+//   GOOGLE_APPLICATION_CREDENTIALS=/path/sa.json \
+//   node --experimental-vm-modules scripts/importSip2028.mjs \
+//     --file "Placement_Status_SIP_2026-2028 (1).xlsx" \
+//     --project placement-mgmt-staging        # dry-run
+//   ... same + --commit                        # actually write
+//
+// Resolve firebase-admin + xlsx from ../functions/node_modules and ./node_modules.
+
+import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const repoRoot = path.resolve(__dirname, '..')
+const reqFunctions = createRequire(path.join(repoRoot, 'functions', 'package.json'))
+const reqRoot = createRequire(path.join(repoRoot, 'package.json'))
+
+const admin = reqFunctions('firebase-admin')
+const XLSX = reqRoot('xlsx')
+
+// ── args ──────────────────────────────────────────────────────────────────
+const args = process.argv.slice(2)
+const getArg = (name, def = undefined) => {
+  const i = args.indexOf(`--${name}`)
+  return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : def
+}
+const COMMIT = args.includes('--commit')
+const FILE = getArg('file', 'Placement_Status_SIP_2026-2028 (1).xlsx')
+const PROJECT = getArg('project', process.env.GCLOUD_PROJECT || '')
+if (!PROJECT) { console.error('Missing --project (e.g. placement-mgmt-staging or placement-management-6133f)'); process.exit(1) }
+
+// Map each worksheet to its cohort id. Batch 2028, Delhi campus.
+const SHEET_COHORT = { IB: '28-Delhi-IB', BA: '28-Delhi-BA' }
+
+// ── helpers (mirror src/lib/PendingChangesContext.jsx parseSipColumns) ──────
+const clean = v => (v === undefined || v === null) ? '' : String(v).trim()
+
+function excelDateToIsoDate(v) {
+  // cellDates:true gives JS Date; otherwise serial number. Handle both + strings.
+  let d
+  if (v instanceof Date) d = v
+  else if (typeof v === 'number') d = new Date(Math.round((v - 25569) * 86400 * 1000))
+  else {
+    const s = clean(v)
+    if (!s) return ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
+    d = new Date(s)
+  }
+  if (!d || isNaN(d.getTime())) return ''
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+// Build a _placement_summer object from a sheet row keyed by header label.
+function buildPlacement(row) {
+  const g = (...keys) => { for (const k of keys) { const v = clean(row[k]); if (v) return v } return '' }
+  let date = excelDateToIsoDate(row['DOP'])
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) date = new Date().toISOString().slice(0, 10)
+  const iso = (() => {
+    const t = new Date(`${date}T00:00:00`)
+    return isNaN(t.getTime()) ? new Date().toISOString() : t.toISOString()
+  })()
+  return {
+    date,
+    company:  g('SIP Company'),
+    role:     g('SIP Role'),
+    // Sheet has both 'Sector' (populated) and 'SIP Company Domain'; app reads
+    // sector from SIP Company Sector / SIP Company Domain. Prefer the cleaner
+    // 'Sector' column here, falling back to the domain.
+    sector:   g('Sector', 'SIP Company Sector', 'SIP Company Domain'),
+    location: g('Location'),
+    // 'SIP Stipend' holds the lakhs/month figure (1, 1.2). The rupee column is
+    // the unlabeled-ish 'SIP Stipend In Lakhs'. Store the lakhs/month value, as
+    // PlaceModal's package field expects (e.g. "1.2").
+    package:  g('SIP Stipend', 'SIP Stipend \n In Lakhs', 'SIP Stipend In Lakhs'),
+    ctcNotes: g('SIP Roles and Responsibilities', 'Remarks'),
+    via:      g('Placed Via'),
+    placedAtIso: iso,
+  }
+}
+
+// Extract a placed-row list from one worksheet (header on row index 1).
+function readSheet(wb, name) {
+  const ws = wb.Sheets[name]
+  if (!ws) throw new Error(`Sheet ${name} not found`)
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, cellDates: true })
+  const header = rows[1].map(clean)
+  const out = []
+  for (let i = 2; i < rows.length; i++) {
+    const arr = rows[i]
+    const roll = clean(arr[0]); const nameV = clean(arr[1])
+    if (!roll && !nameV) continue
+    const obj = {}
+    header.forEach((h, idx) => { if (h) obj[h] = arr[idx] })
+    const status = clean(obj['SIP Status']).toLowerCase()
+    out.push({
+      roll,
+      name: nameV,
+      email: clean(obj['Official Mail ID']).toLowerCase(),
+      status,
+      placed: status === 'placed',
+      placement: status === 'placed' ? buildPlacement(obj) : null,
+    })
+  }
+  return out
+}
+
+// From a live student doc, pull official email + roll defensively.
+const EMAIL_FIELDS = ['official_email', 'Official Email ID (d27/ba27)', 'Official Institute Email ID', 'Official Mail ID']
+const ROLL_FIELDS = ['roll', 'Roll No.', 'Roll No', 'Roll']
+function docEmail(d) {
+  for (const f of EMAIL_FIELDS) { const v = clean(d[f]).toLowerCase(); if (v.includes('@')) return v }
+  // last resort: any field value that looks like an iift email
+  for (const k of Object.keys(d)) { const v = clean(d[k]).toLowerCase(); if (/@iift\.edu$/.test(v)) return v }
+  return ''
+}
+function docRoll(d) {
+  for (const f of ROLL_FIELDS) { const v = clean(d[f]); if (v) return v.toUpperCase() }
+  return ''
+}
+
+// ── main ────────────────────────────────────────────────────────────────────
+async function main() {
+  console.log(`\n=== SIP 2028 import ===`)
+  console.log(`project: ${PROJECT}   mode: ${COMMIT ? 'COMMIT (writing)' : 'DRY-RUN (no writes)'}`)
+  console.log(`file:    ${FILE}\n`)
+
+  const wb = XLSX.read(readFileSync(path.resolve(repoRoot, FILE)), { type: 'buffer', cellDates: true })
+
+  admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT })
+  const fs = admin.firestore()
+
+  let grandMatched = 0, grandUnmatched = 0, grandWrites = 0
+
+  for (const [sheet, cohort] of Object.entries(SHEET_COHORT)) {
+    const rows = readSheet(wb, sheet)
+    const placedRows = rows.filter(r => r.placed)
+    console.log(`\n── ${sheet} → ${cohort} ──  (${rows.length} rows, ${placedRows.length} placed)`)
+
+    // Load live students for this cohort.
+    const snap = await fs.collection('students').where('cohort', '==', cohort).get()
+    const byEmail = new Map(), byRoll = new Map()
+    snap.forEach(doc => {
+      const d = doc.data()
+      const e = docEmail(d); const rl = docRoll(d)
+      if (e) byEmail.set(e, doc)
+      if (rl) byRoll.set(`${rl}`, doc)
+    })
+    console.log(`   live students in cohort: ${snap.size}  (indexed ${byEmail.size} by email, ${byRoll.size} by roll)`)
+
+    const toWrite = []       // { doc, row }
+    const unmatched = []
+    for (const r of placedRows) {
+      let doc = r.email && byEmail.get(r.email)
+      let via = 'email'
+      if (!doc && r.roll) { doc = byRoll.get(r.roll.toUpperCase()); via = 'roll' }
+      if (!doc) { unmatched.push(r); continue }
+      toWrite.push({ doc, row: r, via })
+    }
+
+    console.log(`   matched: ${toWrite.length}   unmatched: ${unmatched.length}`)
+    if (unmatched.length) {
+      console.log(`   ⚠ UNMATCHED placed rows (NOT applied):`)
+      unmatched.forEach(r => console.log(`      - ${r.roll}  ${r.name}  <${r.email}>`))
+    }
+
+    // Preview first few matches.
+    console.log(`   sample of changes:`)
+    toWrite.slice(0, 5).forEach(({ doc, row, via }) => {
+      const p = row.placement
+      console.log(`      [${via}] ${row.roll} ${row.name} → ${p.company} | ${p.role} | ${p.sector} | ${p.package} | ${p.via} | ${p.date}`)
+    })
+
+    grandMatched += toWrite.length
+    grandUnmatched += unmatched.length
+
+    if (COMMIT && toWrite.length) {
+      for (let i = 0; i < toWrite.length; i += 400) {
+        const batch = fs.batch()
+        toWrite.slice(i, i + 400).forEach(({ doc, row }) => {
+          batch.update(doc.ref, {
+            _placed_summer: true,
+            _placement_summer: row.placement,
+          })
+        })
+        await batch.commit()
+        grandWrites += Math.min(400, toWrite.length - i)
+      }
+      // one audit-log entry per cohort
+      await fs.collection('auditLog').add({
+        type: 'sip_import_script',
+        description: `Script: applied Summer (SIP) status to ${toWrite.length} students in ${cohort} from ${FILE}`,
+        cohort,
+        count: toWrite.length,
+        unmatched: unmatched.map(r => `${r.roll} ${r.name} <${r.email}>`),
+        source: FILE,
+        appliedAt: admin.firestore.FieldValue.serverTimestamp(),
+        appliedByName: 'importSip2028.mjs',
+      })
+      console.log(`   ✓ committed ${toWrite.length} updates + audit log`)
+    }
+  }
+
+  console.log(`\n=== TOTAL ===`)
+  console.log(`matched: ${grandMatched}   unmatched: ${grandUnmatched}   writes: ${COMMIT ? grandWrites : 0}`)
+  if (!COMMIT) console.log(`(dry-run — re-run with --commit to apply)`)
+  process.exit(0)
+}
+
+main().catch(e => { console.error('FAILED:', e); process.exit(1) })

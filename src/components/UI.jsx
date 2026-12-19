@@ -1,6 +1,6 @@
 // src/components/UI.jsx
 import React from 'react'
-import { ShieldOff, X } from 'lucide-react'
+import { X } from 'lucide-react'
 
 export function PageHeader({ title, subtitle, actions, context }) {
   return (
@@ -334,25 +334,6 @@ export function CategoryBadge({ category }) {
     'SC': 'purple', 'ST': 'red', 'EWS': 'green'
   }
   return <Badge color={map[category] || 'gray'}>{category || '—'}</Badge>
-}
-
-export function UnauthorizedMessage({ message = 'You do not have permission to view this page.' }) {
-  return (
-    <div style={{
-      flex: 1, display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center',
-      gap: 14, color: 'var(--text-3)', padding: 40, textAlign: 'center',
-    }}>
-      <div style={{
-        width: 48, height: 48, borderRadius: 12,
-        background: 'var(--red-bg)', border: '1px solid var(--red-border)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
-        <ShieldOff size={22} color="var(--red-text)" />
-      </div>
-      <p style={{ fontSize: 14, maxWidth: 360, color: 'var(--text-2)', lineHeight: 1.6 }}>{message}</p>
-    </div>
-  )
 }
 
 export function Spinner() {
