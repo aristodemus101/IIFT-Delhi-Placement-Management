@@ -81,6 +81,18 @@ export const SCOPES = {
   TPO_WRITE: 'tpo.write',
   TPO_VIEW_ALL: 'tpo.viewAll',
   FINANCIALS_READ: 'financials.read',
+  // Alum Base (docs/ALUM_BASE_PLAN.md §3). alum.contacts is deliberately a
+  // scope of its own: phone/email live in a subcollection that rules deny
+  // without it, because Firestore rules gate documents, not fields.
+  ALUM_READ: 'alum.read',
+  ALUM_ASSIGN: 'alum.assign',
+  ALUM_CONTACTS: 'alum.contacts',
+  ALUM_CALLS: 'alum.calls',
+  ALUM_COMMENT: 'alum.comment',
+  ALUM_DNC: 'alum.dnc',
+  ALUM_WRITE: 'alum.write',
+  ALUM_IMPORT: 'alum.import',
+  ALUM_EXPORT: 'alum.export',
   IAM_READ: 'iam.read',
   IAM_WRITE: 'iam.write',
 }
@@ -102,6 +114,13 @@ const COMMITTEE_SCOPES = [
   SCOPES.OUTREACH_READ,
   SCOPES.OUTREACH_WRITE,
   SCOPES.OUTREACH_ENRICH,
+  // Alum Base: a PC's day-to-day work — find, split, call, note.
+  SCOPES.ALUM_READ,
+  SCOPES.ALUM_ASSIGN,
+  SCOPES.ALUM_CONTACTS,
+  SCOPES.ALUM_CALLS,
+  SCOPES.ALUM_COMMENT,
+  SCOPES.ALUM_DNC,
 ]
 
 // Officers: committee + the elevated operations. Notably they can APPROVE
@@ -114,6 +133,9 @@ const OFFICER_SCOPES = [
   SCOPES.PLACEMENTS_APPROVE,
   SCOPES.INTEL_UPLOAD,
   SCOPES.INTEL_DELETE,
+  // Officers may correct alum records; whole-corpus operations (import,
+  // export) stay admin-only.
+  SCOPES.ALUM_WRITE,
   SCOPES.IAM_READ,
 ]
 
@@ -134,6 +156,8 @@ export const ROLE_SCOPES = {
     SCOPES.INTEL_READ,
     SCOPES.OUTREACH_READ,
     SCOPES.TPO_WRITE,
+    // Read-only alum directory, no contact details: TPOs sit outside the PC.
+    SCOPES.ALUM_READ,
   ],
 
   // Faculty Incharge: oversight. Reads analytics, intel and all TPO outreach,
@@ -143,6 +167,7 @@ export const ROLE_SCOPES = {
     SCOPES.INTEL_READ,
     SCOPES.OUTREACH_READ,
     SCOPES.TPO_VIEW_ALL,
+    SCOPES.ALUM_READ,
     SCOPES.IAM_READ,
   ],
 }

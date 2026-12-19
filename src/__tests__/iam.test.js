@@ -27,15 +27,19 @@ const EXPECTED = {
   committee: [
     'students.read', 'placements.propose', 'analytics.read', 'export.read',
     'intel.read', 'intel.write', 'outreach.read', 'outreach.write', 'outreach.enrich',
+    'alum.read', 'alum.assign', 'alum.contacts', 'alum.calls', 'alum.comment', 'alum.dnc',
   ],
   convener: [
     'students.read', 'placements.propose', 'analytics.read', 'export.read',
     'intel.read', 'intel.write', 'outreach.read', 'outreach.write', 'outreach.enrich',
-    'students.write', 'placements.approve', 'intel.upload', 'intel.delete', 'iam.read',
+    'alum.read', 'alum.assign', 'alum.contacts', 'alum.calls', 'alum.comment', 'alum.dnc',
+    'students.write', 'placements.approve', 'intel.upload', 'intel.delete',
+    'alum.write', 'iam.read',
   ],
-  tpo: ['intel.read', 'outreach.read', 'tpo.write'],
+  // Outside the PC: read the directory, never the contact details.
+  tpo: ['intel.read', 'outreach.read', 'tpo.write', 'alum.read'],
   faculty_coordinator: [
-    'analytics.read', 'intel.read', 'outreach.read', 'tpo.viewAll', 'iam.read',
+    'analytics.read', 'intel.read', 'outreach.read', 'tpo.viewAll', 'alum.read', 'iam.read',
   ],
 }
 EXPECTED.treasurer = EXPECTED.convener

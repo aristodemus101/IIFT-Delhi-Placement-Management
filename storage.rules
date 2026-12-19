@@ -1,14 +1,52 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+
+    // Helper: the caller's role, read from Firestore (same authority as
+    // firestore.rules — never token claims, so a revoked role takes effect
+    // immediately).
+    function role() {
+      return firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.role;
+    }
+    function isAuthed() { return request.auth != null; }
+    function isAdmin()  { return isAuthed() && role() == 'admin'; }
+    // PC-level roles. Mirrors hasRole() in firestore.rules — the three officer
+    // roles were missing here, so they were silently denied uploads.
+    function hasRole() {
+      return isAuthed() && role() in [
+        'admin', 'committee', 'convener', 'treasurer', 'assistant_convener'
+      ];
+    }
+
+    // ── Alum Base source workbook ────────────────────────────────────────────
+    // SEALED ARCHIVE. The alumni workbook is ~10,000 people's names, phone
+    // numbers and email addresses in one downloadable file: the single
+    // highest-value object in this project.
+    //
+    // Every client read and write is denied, for EVERY role including master
+    // admin. There is deliberately no callable that vends a signed URL and no
+    // "admin can download" escape hatch, because such a path is exactly how a
+    // whole-corpus leak happens. The app never needs this file: it reads the
+    // rows from Firestore, where per-field access is enforced (phone/email sit
+    // in a subcollection gated by alum.contacts).
+    //
+    // Retrieving it is a deliberate out-of-band act by a project owner via the
+    // Firebase console or the Admin SDK, which these rules do not govern.
+    match /alum-base/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // ── Roster / intel import files ──────────────────────────────────────────
+    // Spreadsheets staged for import. PC-level roles upload and read back the
+    // file they are importing; only admin removes one.
     match /imports/{allPaths=**} {
-      // Import files (CSV/Excel uploads) — admin and committee only
-      allow read, write: if request.auth != null
-        && firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.role
-           in ['admin', 'committee'];
-      allow delete: if request.auth != null
-        && firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.role
-           == 'admin';
+      allow read, write: if hasRole();
+      allow delete:      if isAdmin();
+    }
+
+    // Deny everything else: a new path is denied until a rule is written for it.
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }

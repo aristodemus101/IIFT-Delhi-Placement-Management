@@ -42,6 +42,30 @@ service cloud.firestore {
     function canApprove()           { return isAdmin() || isOfficer(); }
     function canViewTpoData()       { return isAdmin() || isFacultyCoordinator(); }
 
+    // ── Alum Base (docs/ALUM_BASE_PLAN.md §3) ─────────────────────────────
+    // alum.read   — every recognised role: the directory is shared reference.
+    // alum.contacts — PC roles only. Phone/email live in a SUBCOLLECTION
+    //   because rules gate documents, not fields: a contact field on the alum
+    //   doc would be served to anyone who could read the doc, and hiding it in
+    //   the UI would not stop a direct API read.
+    // alum.write  — admin + officers correct records; committee may not.
+    // alum.import/export are whole-corpus operations and have NO client path
+    //   at all: there is no rule that permits them here.
+    function canReadAlumni()    { return hasAnyRole(); }
+    function canSeeAlumContacts() { return hasRole(); }
+    function canAssignAlumni()  { return hasRole(); }
+    function canLogAlumCalls()  { return hasRole(); }
+    function canCommentAlumni() { return hasRole(); }
+    function canSetAlumDnc()    { return hasRole(); }
+    function canWriteAlumni()   { return isAdmin() || isOfficer(); }
+
+    // Fields a PC member may touch without holding alum.write: the
+    // do-not-contact flag and its attribution, nothing else.
+    function onlyDncFieldsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['doNotContact', 'dncBy', 'dncAt', 'updatedAt', 'updatedBy']);
+    }
+
     function hasValidCohort() {
       return request.resource.data.cohort is string
         && request.resource.data.cohort.size() > 0
@@ -254,6 +278,83 @@ service cloud.firestore {
     match /pcGroups/{groupId} {
       allow read:  if hasAnyRole();
       allow write: if false;
+    }
+
+    // ── Alum Base ───────────────────────────────────────────────────────────
+    // A shared alumni directory (~10k records) the PC uses to find alumni,
+    // split them between members, call them and leave notes.
+    //
+    // SOFT DELETE ONLY: `delete` is denied to everyone, including admin, so a
+    // record can never be destroyed from a client. Removal sets deleted:true
+    // via an update, which keeps assignments, comments and calls intact.
+    match /alumni/{alumniId} {
+      allow read:   if canReadAlumni();
+      allow create: if canWriteAlumni();
+      // Either a full edit (alum.write), or a PC member toggling do-not-contact.
+      allow update: if canWriteAlumni()
+                       || (canSetAlumDnc() && onlyDncFieldsChanged());
+      allow delete: if false;
+
+      // THE contact boundary. Denied outright without alum.contacts — get()
+      // and list() alike, so the corpus cannot be walked one read at a time.
+      match /contact/{docId} {
+        allow read:  if canSeeAlumContacts();
+        allow write: if canWriteAlumni();
+      }
+
+      // Team notes. Anyone who can read the directory can read the thread;
+      // only PC roles post, and only as themselves.
+      match /comments/{commentId} {
+        allow read:   if canReadAlumni();
+        allow create: if canCommentAlumni()
+                         && request.resource.data.author == request.auth.uid;
+        // The author may edit/soft-delete their own note; admin may moderate.
+        allow update: if isAdmin()
+                         || (canCommentAlumni() && resource.data.author == request.auth.uid);
+        allow delete: if false;
+      }
+
+      // Call log. Append-only from the client: a logged call is a record of
+      // what happened, so it is never rewritten or removed, only superseded.
+      match /calls/{callId} {
+        allow read:   if canReadAlumni();
+        allow create: if canLogAlumCalls()
+                         && request.resource.data.loggedBy == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // Which PC member owns which alum. One doc per (alum x PC) so the PC strip
+    // can count without loading alumni, and so assignment is a 1-write op.
+    // Readable by every role because the strip shows everyone's load.
+    match /alumniAssignments/{assignmentId} {
+      allow read:   if canReadAlumni();
+      allow create, update, delete: if canAssignAlumni();
+    }
+
+    // ── Alum cohorts ────────────────────────────────────────────────────────
+    // A cohort is a NAMED RULE over passing year ("2008", "1990s", "Unknown
+    // year"), not stored membership — so adding an alum to a year a PC already
+    // owns assigns them automatically, with no backfill.
+    //
+    // Defining cohorts is a structural decision (they must stay disjoint, or
+    // ownership becomes ambiguous), so it is admin-only. ASSIGNING a cohort to
+    // a PC member is ordinary committee work, so any PC role may do it.
+    match /alumCohorts/{cohortId} {
+      allow read:  if canReadAlumni();
+      allow write: if isAdmin();
+    }
+
+    match /alumCohortAssignments/{cohortId} {
+      allow read:   if canReadAlumni();
+      allow create, update, delete: if canAssignAlumni();
+    }
+
+    // The PC roster behind the strip and the assign menu. Seeded by script;
+    // only admin edits it from a client.
+    match /alumPcs/{pcId} {
+      allow read:  if canReadAlumni();
+      allow write: if isAdmin();
     }
 
     // Deny everything else
