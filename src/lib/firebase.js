@@ -64,4 +64,11 @@ const functions = getFunctions(app, 'asia-south1');
 export const callPushFilteredToSheet = httpsCallable(functions, 'pushFilteredToSheet');
 export const callEnrichContacts = httpsCallable(functions, 'enrichContacts');
 export const callSearchPeople = httpsCallable(functions, 'searchPeople');
+
+// IAM — PC committees and membership (functions/iam.js). All of these are
+// master-admin only, re-checked server-side against roles/{uid}.
+export const callCreatePcGroup = httpsCallable(functions, 'createPcGroup');
+export const callDeactivatePcGroup = httpsCallable(functions, 'deactivatePcGroup');
+export const callUpsertMember = httpsCallable(functions, 'upsertMember');
+export const callDeactivateMember = httpsCallable(functions, 'deactivateMember');
 export const ENVIRONMENT = isStagingHost ? 'staging' : 'production';

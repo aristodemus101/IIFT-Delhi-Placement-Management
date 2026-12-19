@@ -9,7 +9,13 @@ import { usePendingChanges } from '../lib/PendingChangesContext'
 import { cohortLabel, cohortYear } from '../lib/batch'
 import { MASTER_ADMIN_EMAILS } from '../lib/roleConfig'
 import { PageHeader, Btn, Badge, Spinner, Modal, Input } from '../components/UI'
-import { ROLES, ROLE_LABELS, CONFIGURABLE_FIELDS, CONFIGURABLE_PAGES, CONFIGURABLE_ACTIONS, CONFIGURABLE_ROLES, PAGE_ACCESS, ACTION_ACCESS, PAGE_LABELS, ACTION_LABELS } from '../lib/permissions'
+import { CONFIGURABLE_FIELDS, CONFIGURABLE_PAGES, CONFIGURABLE_ACTIONS, CONFIGURABLE_ROLES, PAGE_ACCESS, ACTION_ACCESS, PAGE_LABELS, ACTION_LABELS } from '../lib/permissions'
+// Roles now come from the IAM model, which adds the three PC offices beside
+// 'committee' (docs/IAM.md §2.2). permissions.js keeps the legacy labels for
+// the config grid, which still works on the four original roles.
+import { ALL_ROLES as ROLES, ROLE_LABELS, PC_OFFICER_ROLES } from '../lib/iam'
+import { usePcGroups } from '../lib/usePcGroups'
+import CommitteesSection from './admin/CommitteesSection'
 import { usePermissions } from '../lib/usePermissions'
 import {
   ShieldCheck, User, AlertTriangle, Sheet, RefreshCw, ExternalLink, CheckCircle,
@@ -36,6 +42,10 @@ export default function AdminPage() {
   const { selectedCohort, batches, activeBatches, archivedBatches, getCohortCycle, setCohortCycle } = useBatch()
   const { connected, sheetUrl, lastSync, syncing, authorize, syncNow } = useSheetsSync()
   const { propose } = usePendingChanges()
+  const {
+    groups: pcGroups, activeGroups: pcActive, lapsedGroups: pcLapsed,
+    currentGroup: pcCurrent, createGroup, endTenure, upsertMember, removeMember,
+  } = usePcGroups()
   const [busy, setBusy] = useState(null)
   const [pendingRoles, setPendingRoles] = useState({})
   const [masterAdminBusy, setMasterAdminBusy] = useState(null)
@@ -352,10 +362,23 @@ export default function AdminPage() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <PageHeader
         title="Team Access"
-        subtitle="Manage team roles: Admin · Committee · TPO · Faculty Incharge"
+        subtitle="Committees, roles and access: Admin · Convener · Treasurer · Assistant · Committee · TPO · Faculty Incharge"
       />
 
       <div style={{ padding: '20px 24px', overflow: 'auto', flex: 1, minHeight: 0 }}>
+        <CommitteesSection
+          groups={pcGroups}
+          activeGroups={pcActive}
+          lapsedGroups={pcLapsed}
+          currentGroup={pcCurrent}
+          members={roles}
+          isMasterAdmin={isMasterAdmin}
+          createGroup={createGroup}
+          endTenure={endTenure}
+          upsertMember={upsertMember}
+          removeMember={removeMember}
+        />
+
         {/* Info banner */}
         <div style={{
           display: 'flex', gap: 10, background: 'var(--accent-bg)', border: '1px solid #BFDBFE',
@@ -364,6 +387,7 @@ export default function AdminPage() {
           <ShieldCheck size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 1 }} />
           <div style={{ fontSize: 13, color: 'var(--accent-text)', lineHeight: 1.6 }}>
             <strong>Admin</strong> — full access, propose + approve changes, see all financial data.&nbsp;
+            <strong>Convener · Treasurer · Assistant to the Convener</strong> — everything a committee member can do, plus approve placement changes, edit student records and manage intel. No financial figures and no student deletion.&nbsp;
             <strong>Committee Member</strong> — Dashboard, Roster, Placed, Activity, Analytics, Outreach, Remapper, and can propose placement changes. No financial figures.&nbsp;
             <strong>TPO</strong> — TPO Outreach only (own entries) by default; the Outreach contact-enrichment tab can be granted below.&nbsp;
             <strong>Faculty Incharge</strong> — TPO Outreach read-only + Analytics (no financial figures).&nbsp;
@@ -437,18 +461,23 @@ export default function AdminPage() {
 
                 <div>
                   <Badge color={
-                    m.role === 'admin'               ? 'blue'
-                    : m.role === 'committee'         ? 'amber'
-                    : m.role === 'tpo'               ? 'green'
-                    : m.role === 'faculty_coordinator' ? 'blue'
+                    m.role === 'admin'                      ? 'blue'
+                    : PC_OFFICER_ROLES.includes(m.role)     ? 'purple'
+                    : m.role === 'committee'                ? 'amber'
+                    : m.role === 'tpo'                      ? 'green'
+                    : m.role === 'faculty_coordinator'      ? 'blue'
                     : 'gray'
                   }>
-                    {m.role === 'admin'               ? <><ShieldCheck size={10} /> Admin</>
-                     : m.role === 'committee'         ? <><User size={10} /> Committee</>
-                     : m.role === 'tpo'               ? <><Briefcase size={10} /> TPO</>
-                     : m.role === 'faculty_coordinator' ? <><GraduationCap size={10} /> Faculty Incharge</>
+                    {m.role === 'admin'                  ? <><ShieldCheck size={10} /> Admin</>
+                     : PC_OFFICER_ROLES.includes(m.role) ? <><ShieldCheck size={10} /> {ROLE_LABELS[m.role]}</>
+                     : m.role === 'committee'            ? <><User size={10} /> Committee</>
+                     : m.role === 'tpo'                  ? <><Briefcase size={10} /> TPO</>
+                     : m.role === 'faculty_coordinator'  ? <><GraduationCap size={10} /> Faculty Incharge</>
                      : <><User size={10} /> {ROLE_LABELS[m.role] || m.role || 'Unknown'}</>}
                   </Badge>
+                  {m.groupId && (
+                    <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>{m.groupId}</div>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

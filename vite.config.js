@@ -103,6 +103,9 @@ export default defineConfig(() => {
       // runner (`npm run test:rules` / vitest.rules.config.js). Excluded here
       // so the app suite does not try to run them without one.
       exclude: ['**/node_modules/**', '**/dist/**', 'tests/rules/**'],
+      // Node 22's experimental global `localStorage` shadows jsdom's and is
+      // undefined without --localstorage-file; this restores it.
+      setupFiles: ['./src/__tests__/setupLocalStorage.js'],
     },
   }
 })
