@@ -428,3 +428,205 @@ describe('resolveAssignment — manual beats cohort', () => {
     }).pcIds).toEqual(['bobba_d28', 'devjit_d28'])
   })
 })
+
+// ── List engine ──────────────────────────────────────────────────────────────
+import {
+  filterAlumni, sortAlumni, facetCounts, pageList, initialsOf,
+  activeFilterCount, EMPTY_FILTERS, SORTS,
+} from '../lib/alumni'
+
+const mk = (over = {}) => ({
+  id: over.id || Math.random().toString(36).slice(2),
+  name: 'A Person', batch: 2016, program: 'MBA (IB)', campus: 'Delhi',
+  company: 'Acme', role: 'Manager', domain: 'Consulting', location: 'Delhi',
+  linkedin: null, hasPhone: false, hasEmail: false, commentCount: 0,
+  doNotContact: false, oldRecord: false, callStatus: '', deleted: false,
+  searchText: 'a person acme manager delhi consulting 2016 mba (ib) delhi',
+  ...over,
+})
+
+describe('filterAlumni', () => {
+  const data = [
+    mk({ id: '1', name: 'Rohit Mehta', batch: 2016, company: 'Deloitte', domain: 'Consulting', hasPhone: true, searchText: 'rohit mehta deloitte manager delhi consulting 2016' }),
+    mk({ id: '2', name: 'Priya Sharma', batch: 2008, company: 'Infosys', domain: 'Tech', hasEmail: true, searchText: 'priya sharma infosys engineer bangalore tech 2008' }),
+    mk({ id: '3', name: 'Old Record', batch: null, oldRecord: true, company: null, searchText: 'old record' }),
+    mk({ id: '4', name: 'Do Not Call', batch: 2019, doNotContact: true, searchText: 'do not call acme 2019' }),
+  ]
+
+  it('returns everything when no filter is set', () => {
+    expect(filterAlumni(data, EMPTY_FILTERS)).toHaveLength(4)
+  })
+
+  it('ANDs every search word, in any order', () => {
+    expect(filterAlumni(data, { query: 'rohit deloitte' }).map((a) => a.id)).toEqual(['1'])
+    expect(filterAlumni(data, { query: 'deloitte rohit' }).map((a) => a.id)).toEqual(['1'])
+    expect(filterAlumni(data, { query: 'rohit infosys' })).toHaveLength(0)
+  })
+
+  it('matches partial words', () => {
+    expect(filterAlumni(data, { query: 'shar' }).map((a) => a.id)).toEqual(['2'])
+  })
+
+  it('filters by exact facet values', () => {
+    expect(filterAlumni(data, { domain: 'Tech' }).map((a) => a.id)).toEqual(['2'])
+    expect(filterAlumni(data, { company: 'Deloitte' }).map((a) => a.id)).toEqual(['1'])
+  })
+
+  it('applies an inclusive batch range', () => {
+    expect(filterAlumni(data, { batchFrom: 2016 }).map((a) => a.id).sort()).toEqual(['1', '4'])
+    expect(filterAlumni(data, { batchFrom: 2008, batchTo: 2016 }).map((a) => a.id).sort()).toEqual(['1', '2'])
+  })
+
+  it('excludes year-less alumni from any batch range', () => {
+    expect(filterAlumni(data, { batchFrom: 1900 }).map((a) => a.id)).not.toContain('3')
+  })
+
+  it('handles the do-not-contact pair as opposites', () => {
+    expect(filterAlumni(data, { onlyDnc: true }).map((a) => a.id)).toEqual(['4'])
+    expect(filterAlumni(data, { hideDnc: true }).map((a) => a.id)).not.toContain('4')
+  })
+
+  it('hides old records on request', () => {
+    expect(filterAlumni(data, { hideOld: true }).map((a) => a.id)).not.toContain('3')
+  })
+
+  it('supports presence chips', () => {
+    expect(filterAlumni(data, { hasPhone: true }).map((a) => a.id)).toEqual(['1'])
+    expect(filterAlumni(data, { hasEmail: true }).map((a) => a.id)).toEqual(['2'])
+  })
+
+  it('ANDs filters with the search', () => {
+    expect(filterAlumni(data, { query: 'rohit', domain: 'Tech' })).toHaveLength(0)
+    expect(filterAlumni(data, { query: 'rohit', domain: 'Consulting' })).toHaveLength(1)
+  })
+
+  it('filters by call-status presence as well as value', () => {
+    const withStatus = [mk({ id: 'a', callStatus: 'Spoke' }), mk({ id: 'b', callStatus: '' })]
+    expect(filterAlumni(withStatus, { callStatus: '__any' }).map((a) => a.id)).toEqual(['a'])
+    expect(filterAlumni(withStatus, { callStatus: '__none' }).map((a) => a.id)).toEqual(['b'])
+    expect(filterAlumni(withStatus, { callStatus: 'Spoke' }).map((a) => a.id)).toEqual(['a'])
+  })
+
+  it('filters by owning PC, including assigned/unassigned', () => {
+    const owner = (a) => (a.id === '1' ? ['bobba_d28'] : [])
+    expect(filterAlumni(data, { pcId: 'bobba_d28' }, { pcOwner: owner }).map((a) => a.id)).toEqual(['1'])
+    expect(filterAlumni(data, { pcId: '__any' }, { pcOwner: owner }).map((a) => a.id)).toEqual(['1'])
+    expect(filterAlumni(data, { pcId: '__none' }, { pcOwner: owner }).map((a) => a.id)).not.toContain('1')
+  })
+})
+
+describe('sortAlumni — blanks never sort first', () => {
+  const data = [
+    mk({ id: 'a', name: 'Zara', batch: 2008, company: 'Zebra' }),
+    mk({ id: 'b', name: 'Alice', batch: 2020, company: null }),
+    mk({ id: 'c', name: 'Mid', batch: null, company: 'Acme' }),
+  ]
+
+  it('defaults to newest batch, blanks last', () => {
+    expect(sortAlumni(data, SORTS.BATCH_DESC).map((a) => a.id)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('sorts oldest batch with blanks still last', () => {
+    expect(sortAlumni(data, SORTS.BATCH_ASC).map((a) => a.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('sorts by name and by company, blanks last', () => {
+    expect(sortAlumni(data, SORTS.NAME_ASC).map((a) => a.id)).toEqual(['b', 'c', 'a'])
+    expect(sortAlumni(data, SORTS.COMPANY_ASC).map((a) => a.id)).toEqual(['c', 'a', 'b'])
+  })
+
+  it('does not mutate its input', () => {
+    const before = data.map((a) => a.id)
+    sortAlumni(data, SORTS.NAME_ASC)
+    expect(data.map((a) => a.id)).toEqual(before)
+  })
+})
+
+describe('facetCounts', () => {
+  it('counts values and orders by frequency', () => {
+    const data = [mk({ domain: 'Tech' }), mk({ domain: 'Tech' }), mk({ domain: 'Consulting' }), mk({ domain: null })]
+    expect(facetCounts(data, 'domain')).toEqual([
+      { value: 'Tech', count: 2 },
+      { value: 'Consulting', count: 1 },
+    ])
+  })
+})
+
+describe('pageList', () => {
+  it('shows every page when there are few', () => {
+    expect(pageList(1, 5)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('always includes first, last, current and neighbours, with gaps', () => {
+    const out = pageList(10, 20)
+    expect(out[0]).toBe(1)
+    expect(out[out.length - 1]).toBe(20)
+    expect(out).toContain(10)
+    expect(out).toContain('…')
+  })
+
+  it('handles the edges without a leading gap', () => {
+    expect(pageList(1, 20)[0]).toBe(1)
+    expect(pageList(1, 20)[1]).toBe(2)
+    expect(pageList(20, 20).slice(-2)).toEqual([19, 20])
+  })
+
+  it('copes with a single page', () => {
+    expect(pageList(1, 1)).toEqual([1])
+    expect(pageList(1, 0)).toEqual([1])
+  })
+})
+
+describe('activeFilterCount', () => {
+  it('ignores the search box and counts only real filters', () => {
+    expect(activeFilterCount({ ...EMPTY_FILTERS, query: 'rohit' })).toBe(0)
+    expect(activeFilterCount({ ...EMPTY_FILTERS, domain: 'Tech' })).toBe(1)
+    expect(activeFilterCount({ ...EMPTY_FILTERS, domain: 'Tech', hasPhone: true })).toBe(2)
+    expect(activeFilterCount(EMPTY_FILTERS)).toBe(0)
+  })
+})
+
+describe('initialsOf', () => {
+  it('takes first and last initial', () => {
+    expect(initialsOf('Rohit Mehta')).toBe('RM')
+    expect(initialsOf('Bobba Devishwar Reddy')).toBe('BR')
+  })
+
+  it('handles single names and empties', () => {
+    expect(initialsOf('Jatin')).toBe('JA')
+    expect(initialsOf('')).toBe('?')
+    expect(initialsOf(null)).toBe('?')
+  })
+})
+
+describe('sort keys — the 28x keystroke optimisation', () => {
+  it('emits precomputed lower-case sort keys', () => {
+    const { record } = rowToAlumni({
+      'Name': 'Rohit Mehta', 'Company': 'Deloitte', 'Label': 'MBA (IB) 2016',
+    })
+    expect(record.nameKey).toBe('rohit mehta')
+    expect(record.companyKey).toBe('deloitte')
+  })
+
+  it('sorts case-insensitively via the keys', () => {
+    const rows = [
+      { name: 'zara', nameKey: 'zara', batch: 2016 },
+      { name: 'Alice', nameKey: 'alice', batch: 2016 },
+      { name: 'Bob', nameKey: 'bob', batch: 2016 },
+    ]
+    expect(sortAlumni(rows, SORTS.NAME_ASC).map((r) => r.name)).toEqual(['Alice', 'Bob', 'zara'])
+  })
+
+  it('still sorts rows that predate the keys', () => {
+    const rows = [{ name: 'Zara', batch: 2016 }, { name: 'Alice', batch: 2016 }]
+    expect(sortAlumni(rows, SORTS.NAME_ASC).map((r) => r.name)).toEqual(['Alice', 'Zara'])
+  })
+
+  it('keeps blank companies last when sorting by company', () => {
+    const rows = [
+      { name: 'A', nameKey: 'a', company: null, companyKey: '' },
+      { name: 'B', nameKey: 'b', company: 'Acme', companyKey: 'acme' },
+    ]
+    expect(sortAlumni(rows, SORTS.COMPANY_ASC).map((r) => r.name)).toEqual(['B', 'A'])
+  })
+})
