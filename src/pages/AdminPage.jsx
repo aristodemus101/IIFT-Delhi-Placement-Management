@@ -15,7 +15,7 @@ import { CONFIGURABLE_FIELDS, CONFIGURABLE_PAGES, CONFIGURABLE_ACTIONS, CONFIGUR
 // the config grid, which still works on the four original roles.
 import { ALL_ROLES as ROLES, ROLE_LABELS, PC_OFFICER_ROLES } from '../lib/iam'
 import { usePcGroups } from '../lib/usePcGroups'
-import CommitteesSection from './admin/CommitteesSection'
+import TeamAccessSection from './admin/TeamAccessSection'
 import { usePermissions } from '../lib/usePermissions'
 import {
   ShieldCheck, User, AlertTriangle, Sheet, RefreshCw, ExternalLink, CheckCircle,
@@ -366,168 +366,22 @@ export default function AdminPage() {
       />
 
       <div style={{ padding: '20px 24px', overflow: 'auto', flex: 1, minHeight: 0 }}>
-        <CommitteesSection
+        <TeamAccessSection
           groups={pcGroups}
-          activeGroups={pcActive}
-          lapsedGroups={pcLapsed}
-          currentGroup={pcCurrent}
           members={roles}
           isMasterAdmin={isMasterAdmin}
-          createGroup={createGroup}
-          endTenure={endTenure}
-          upsertMember={upsertMember}
-          removeMember={removeMember}
+          currentUid={user?.uid}
+          busy={!!masterAdminBusy}
+          onSetRole={async (m, role) => { await setRole(m.uid, role) }}
+          onAddMember={async (payload) => { await upsertMember(payload) }}
+          onRemoveMember={async (m) => {
+            if (!window.confirm(`Remove ${m.email} from the team?`)) return
+            await removeMember(m)
+          }}
+          onCreateGroup={async (payload) => { await createGroup(payload) }}
+          onToggleMaster={handleToggleMasterAdmin}
         />
 
-        {/* Info banner */}
-        <div style={{
-          display: 'flex', gap: 10, background: 'var(--accent-bg)', border: '1px solid #BFDBFE',
-          borderRadius: 10, padding: '12px 16px', marginBottom: 20,
-        }}>
-          <ShieldCheck size={16} color="var(--accent)" style={{ flexShrink: 0, marginTop: 1 }} />
-          <div style={{ fontSize: 13, color: 'var(--accent-text)', lineHeight: 1.6 }}>
-            <strong>Admin</strong> — full access, propose + approve changes, see all financial data.&nbsp;
-            <strong>Convener · Treasurer · Assistant to the Convener</strong> — everything a committee member can do, plus approve placement changes, edit student records and manage intel. No financial figures and no student deletion.&nbsp;
-            <strong>Committee Member</strong> — Dashboard, Roster, Placed, Activity, Analytics, Outreach, Remapper, and can propose placement changes. No financial figures.&nbsp;
-            <strong>TPO</strong> — TPO Outreach only (own entries) by default; the Outreach contact-enrichment tab can be granted below.&nbsp;
-            <strong>Faculty Incharge</strong> — TPO Outreach read-only + Analytics (no financial figures).&nbsp;
-            No admin can approve their own change.&nbsp;
-            <strong>Master Admin</strong> status can be toggled per admin using the crown icon.
-          </div>
-        </div>
-
-        <div style={{
-          background: 'var(--surface)', border: '1px solid var(--border)',
-          borderRadius: 'var(--radius)', overflow: 'hidden',
-        }}>
-          <div style={{
-            padding: '10px 16px', background: 'var(--surface2)', borderBottom: '1px solid var(--border)',
-            display: 'grid', gridTemplateColumns: '1fr 180px 120px 160px',
-            fontSize: 10.5, fontWeight: 700, color: 'var(--text-3)',
-            textTransform: 'uppercase', letterSpacing: '0.06em',
-          }}>
-            <span>Member</span>
-            <span>Email</span>
-            <span>Role</span>
-            <span></span>
-          </div>
-
-          {sorted.map((m, i) => {
-            const isSelf = m.uid === user?.uid
-            const pendingRole = pendingRoles[m.uid]
-            const hasPendingChange = pendingRole !== undefined && pendingRole !== m.role
-            return (
-              <div key={m.uid} style={{
-                display: 'grid', gridTemplateColumns: '1fr 180px 120px 160px',
-                padding: '12px 16px', alignItems: 'center',
-                borderBottom: i < sorted.length - 1 ? '1px solid var(--border)' : 'none',
-                background: isSelf ? 'var(--surface2)' : 'transparent',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  {m.photoURL ? (
-                    <img src={m.photoURL} alt="" style={{ width: 30, height: 30, borderRadius: '50%' }} />
-                  ) : (
-                    <div style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--surface2)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <User size={14} color="var(--text-3)" />
-                    </div>
-                  )}
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {m.displayName || '(no name)'}
-                      {isMasterAdmin && !isSelf && m.role === 'admin' && (
-                        <button
-                          onClick={() => handleToggleMasterAdmin(m)}
-                          disabled={masterAdminBusy === m.uid}
-                          title={m.isMasterAdmin ? 'Remove master admin' : 'Grant master admin'}
-                          style={{
-                            background: 'none', border: 'none', cursor: 'pointer', padding: '1px 3px',
-                            color: m.isMasterAdmin ? 'var(--amber-text)' : 'var(--text-3)',
-                            opacity: masterAdminBusy === m.uid ? 0.5 : 1,
-                            display: 'inline-flex', alignItems: 'center',
-                          }}
-                        >
-                          <Crown size={13} />
-                        </button>
-                      )}
-                    </div>
-                    {isSelf && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>You</div>}
-                    {m.isMasterAdmin && <div style={{ fontSize: 11, color: 'var(--amber-text)' }}>Master Admin</div>}
-                  </div>
-                </div>
-
-                <div style={{ fontSize: 12, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {m.email}
-                </div>
-
-                <div>
-                  <Badge color={
-                    m.role === 'admin'                      ? 'blue'
-                    : PC_OFFICER_ROLES.includes(m.role)     ? 'purple'
-                    : m.role === 'committee'                ? 'amber'
-                    : m.role === 'tpo'                      ? 'green'
-                    : m.role === 'faculty_coordinator'      ? 'blue'
-                    : 'gray'
-                  }>
-                    {m.role === 'admin'                  ? <><ShieldCheck size={10} /> Admin</>
-                     : PC_OFFICER_ROLES.includes(m.role) ? <><ShieldCheck size={10} /> {ROLE_LABELS[m.role]}</>
-                     : m.role === 'committee'            ? <><User size={10} /> Committee</>
-                     : m.role === 'tpo'                  ? <><Briefcase size={10} /> TPO</>
-                     : m.role === 'faculty_coordinator'  ? <><GraduationCap size={10} /> Faculty Incharge</>
-                     : <><User size={10} /> {ROLE_LABELS[m.role] || m.role || 'Unknown'}</>}
-                  </Badge>
-                  {m.groupId && (
-                    <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>{m.groupId}</div>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {isSelf || !isMasterAdmin ? (
-                    <span style={{ fontSize: 12, color: 'var(--text-3)' }}>—</span>
-                  ) : (
-                    <>
-                      <select
-                        value={pendingRoles[m.uid] ?? m.role ?? 'committee'}
-                        disabled={busy === m.uid}
-                        onChange={e => setPendingRoles(p => ({ ...p, [m.uid]: e.target.value }))}
-                        style={{
-                          height: 28, padding: '0 8px', border: '1px solid var(--border)',
-                          borderRadius: 'var(--radius-sm)', background: 'var(--surface)',
-                          color: 'var(--text)', fontSize: 12, cursor: 'pointer',
-                        }}
-                      >
-                        {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                      </select>
-                      {hasPendingChange && (
-                        <Btn
-                          size="sm"
-                          variant="primary"
-                          disabled={busy === m.uid}
-                          onClick={async () => {
-                            await changeRole(m, pendingRoles[m.uid])
-                            setPendingRoles(p => { const n = { ...p }; delete n[m.uid]; return n })
-                          }}
-                        >
-                          {busy === m.uid ? 'Saving…' : 'Save'}
-                        </Btn>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-
-          {sorted.length === 0 && (
-            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}>
-              No team members yet. They will appear here after their first login.
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 14, fontSize: 12, color: 'var(--text-3)' }}>
-          <AlertTriangle size={12} />
-          Admin count: {adminCount} · Members appear here after being added to the authorized list and signing in. · Master admin can be toggled per admin using the <Crown size={11} style={{ display: 'inline', verticalAlign: 'middle' }} /> icon.
-        </div>
 
         {/* ── Authorized Users ──────────────────────────────────────────── */}
         {isMasterAdmin && (
@@ -643,157 +497,177 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* ── Field Visibility ───────────────────────────────────────────── */}
+        {/* ── Advanced: role-wide overrides ──────────────────────────────
+            Field visibility and page/action access are role-wide switches that
+            are rarely touched. They used to sit open beside the member list,
+            which gave "where do I change what someone can see?" two different
+            answers. Collapsed by default: the committee list above is the
+            everyday screen. */}
         {isMasterAdmin && (
-          <div style={{ marginTop: 32 }}>
-            <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Field Visibility</h2>
-            <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
-              Control which roles can see sensitive fields. Admins always have full access.
-            </p>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ background: 'var(--surface2)' }}>
-                    <th style={{ textAlign: 'left', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)' }}>Field</th>
-                    {ROLES.map(r => (
-                      <th key={r} style={{ textAlign: 'center', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)', minWidth: 100 }}>
-                        {ROLE_LABELS[r]}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {CONFIGURABLE_FIELDS.map((field, i) => {
-                    const currentRoles = fieldPerms[field.key] ?? field.defaultRoles
-                    return (
-                      <tr key={field.key} style={{ borderBottom: i < CONFIGURABLE_FIELDS.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
-                        <td style={{ padding: '10px 14px', fontWeight: 500 }}>{field.label}</td>
-                        {ROLES.map(r => {
-                          const checked = currentRoles.includes(r)
-                          const isAdmin = r === 'admin'
+        <details style={{ marginTop: 32 }}>
+          <summary style={{
+            cursor: 'pointer', fontSize: 15, fontWeight: 600, color: 'var(--text)',
+            padding: '8px 0',
+          }}>
+            Advanced — role-wide overrides
+          </summary>
+          <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--text-3)', maxWidth: 560, lineHeight: 1.55 }}>
+            These change what a whole role can see or do, on top of its built-in
+            access. Most teams never need them.
+          </p>
+          {/* ── Field Visibility ───────────────────────────────────────────── */}
+          {isMasterAdmin && (
+            <div style={{ marginTop: 32 }}>
+              <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Field Visibility</h2>
+              <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
+                Control which roles can see sensitive fields. Admins always have full access.
+              </p>
+              <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: 'var(--surface2)' }}>
+                      <th style={{ textAlign: 'left', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)' }}>Field</th>
+                      {ROLES.map(r => (
+                        <th key={r} style={{ textAlign: 'center', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)', minWidth: 100 }}>
+                          {ROLE_LABELS[r]}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {CONFIGURABLE_FIELDS.map((field, i) => {
+                      const currentRoles = fieldPerms[field.key] ?? field.defaultRoles
+                      return (
+                        <tr key={field.key} style={{ borderBottom: i < CONFIGURABLE_FIELDS.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
+                          <td style={{ padding: '10px 14px', fontWeight: 500 }}>{field.label}</td>
+                          {ROLES.map(r => {
+                            const checked = currentRoles.includes(r)
+                            const isAdmin = r === 'admin'
+                            return (
+                              <td key={r} style={{ textAlign: 'center', padding: '10px 14px' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={isAdmin}
+                                  title={isAdmin ? 'Admins always have access' : undefined}
+                                  onChange={() => toggleFieldRole(field.key, r, field.defaultRoles)}
+                                  style={{ width: 16, height: 16, cursor: isAdmin ? 'not-allowed' : 'pointer', accentColor: 'var(--accent)' }}
+                                />
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
+                <Btn variant="primary" onClick={saveFieldPerms} disabled={fieldPermsBusy}>
+                  <CheckCircle size={13} /> {fieldPermsBusy ? 'Saving…' : 'Save Field Visibility'}
+                </Btn>
+                {fieldPermsMsg && <span style={{ fontSize: 13, color: fieldPermsMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)' }}>{fieldPermsMsg}</span>}
+              </div>
+            </div>
+          )}
+
+          {/* ── Page & Action Access ──────────────────────────────────────── */}
+          {isMasterAdmin && (() => {
+            const permTh = { textAlign: 'left', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)' }
+            return (
+            <div style={{ marginTop: 32 }}>
+              <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Page & Action Access</h2>
+              <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
+                Control which roles can access pages and perform actions. <strong>Admin always has full access</strong> and cannot be removed. Changes take effect immediately for all active sessions.
+              </p>
+
+              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+                {/* Page access table */}
+                <div style={{ flex: 1, minWidth: 320 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Pages</div>
+                  <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'var(--surface2)' }}>
+                          <th style={permTh}>Page</th>
+                          {CONFIGURABLE_ROLES.map(r => (
+                            <th key={r} style={{ ...permTh, textAlign: 'center', minWidth: 80 }}>{ROLE_LABELS[r]}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {CONFIGURABLE_PAGES.map((page, i) => {
+                          const current = pagePerms[page] ?? PAGE_ACCESS[page] ?? ['admin']
                           return (
-                            <td key={r} style={{ textAlign: 'center', padding: '10px 14px' }}>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={isAdmin}
-                                title={isAdmin ? 'Admins always have access' : undefined}
-                                onChange={() => toggleFieldRole(field.key, r, field.defaultRoles)}
-                                style={{ width: 16, height: 16, cursor: isAdmin ? 'not-allowed' : 'pointer', accentColor: 'var(--accent)' }}
-                              />
-                            </td>
+                            <tr key={page} style={{ borderBottom: i < CONFIGURABLE_PAGES.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
+                              <td style={{ padding: '9px 14px', fontWeight: 500, fontSize: 13 }}>{PAGE_LABELS[page] || page}</td>
+                              {CONFIGURABLE_ROLES.map(r => (
+                                <td key={r} style={{ textAlign: 'center', padding: '9px 14px' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={current.includes(r)}
+                                    onChange={() => toggleAccessRole(pagePerms, setPagePerms, page, r, PAGE_ACCESS)}
+                                    style={{ width: 15, height: 15, accentColor: 'var(--accent)', cursor: 'pointer' }}
+                                  />
+                                </td>
+                              ))}
+                            </tr>
                           )
                         })}
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Action access table */}
+                <div style={{ flex: 1, minWidth: 320 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Actions</div>
+                  <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'var(--surface2)' }}>
+                          <th style={permTh}>Action</th>
+                          {CONFIGURABLE_ROLES.map(r => (
+                            <th key={r} style={{ ...permTh, textAlign: 'center', minWidth: 80 }}>{ROLE_LABELS[r]}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {CONFIGURABLE_ACTIONS.map((action, i) => {
+                          const current = actionPerms[action] ?? ACTION_ACCESS[action] ?? ['admin']
+                          return (
+                            <tr key={action} style={{ borderBottom: i < CONFIGURABLE_ACTIONS.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
+                              <td style={{ padding: '9px 14px', fontWeight: 500, fontSize: 13 }}>{ACTION_LABELS[action] || action}</td>
+                              {CONFIGURABLE_ROLES.map(r => (
+                                <td key={r} style={{ textAlign: 'center', padding: '9px 14px' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={current.includes(r)}
+                                    onChange={() => toggleAccessRole(actionPerms, setActionPerms, action, r, ACTION_ACCESS)}
+                                    style={{ width: 15, height: 15, accentColor: 'var(--accent)', cursor: 'pointer' }}
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
+                <Btn variant="primary" onClick={saveAccessPerms} disabled={accessBusy || !accessPermsDirty}>
+                  <CheckCircle size={13} /> {accessBusy ? 'Saving…' : 'Save Access Rules'}
+                </Btn>
+                {accessMsg && <span style={{ fontSize: 13, color: accessMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)' }}>{accessMsg}</span>}
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
-              <Btn variant="primary" onClick={saveFieldPerms} disabled={fieldPermsBusy}>
-                <CheckCircle size={13} /> {fieldPermsBusy ? 'Saving…' : 'Save Field Visibility'}
-              </Btn>
-              {fieldPermsMsg && <span style={{ fontSize: 13, color: fieldPermsMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)' }}>{fieldPermsMsg}</span>}
-            </div>
-          </div>
+            )
+          })()}
+        </details>
         )}
-
-        {/* ── Page & Action Access ──────────────────────────────────────── */}
-        {isMasterAdmin && (() => {
-          const permTh = { textAlign: 'left', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)' }
-          return (
-          <div style={{ marginTop: 32 }}>
-            <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Page & Action Access</h2>
-            <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
-              Control which roles can access pages and perform actions. <strong>Admin always has full access</strong> and cannot be removed. Changes take effect immediately for all active sessions.
-            </p>
-
-            <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-              {/* Page access table */}
-              <div style={{ flex: 1, minWidth: 320 }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Pages</div>
-                <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                    <thead>
-                      <tr style={{ background: 'var(--surface2)' }}>
-                        <th style={permTh}>Page</th>
-                        {CONFIGURABLE_ROLES.map(r => (
-                          <th key={r} style={{ ...permTh, textAlign: 'center', minWidth: 80 }}>{ROLE_LABELS[r]}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {CONFIGURABLE_PAGES.map((page, i) => {
-                        const current = pagePerms[page] ?? PAGE_ACCESS[page] ?? ['admin']
-                        return (
-                          <tr key={page} style={{ borderBottom: i < CONFIGURABLE_PAGES.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
-                            <td style={{ padding: '9px 14px', fontWeight: 500, fontSize: 13 }}>{PAGE_LABELS[page] || page}</td>
-                            {CONFIGURABLE_ROLES.map(r => (
-                              <td key={r} style={{ textAlign: 'center', padding: '9px 14px' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={current.includes(r)}
-                                  onChange={() => toggleAccessRole(pagePerms, setPagePerms, page, r, PAGE_ACCESS)}
-                                  style={{ width: 15, height: 15, accentColor: 'var(--accent)', cursor: 'pointer' }}
-                                />
-                              </td>
-                            ))}
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Action access table */}
-              <div style={{ flex: 1, minWidth: 320 }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Actions</div>
-                <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                    <thead>
-                      <tr style={{ background: 'var(--surface2)' }}>
-                        <th style={permTh}>Action</th>
-                        {CONFIGURABLE_ROLES.map(r => (
-                          <th key={r} style={{ ...permTh, textAlign: 'center', minWidth: 80 }}>{ROLE_LABELS[r]}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {CONFIGURABLE_ACTIONS.map((action, i) => {
-                        const current = actionPerms[action] ?? ACTION_ACCESS[action] ?? ['admin']
-                        return (
-                          <tr key={action} style={{ borderBottom: i < CONFIGURABLE_ACTIONS.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
-                            <td style={{ padding: '9px 14px', fontWeight: 500, fontSize: 13 }}>{ACTION_LABELS[action] || action}</td>
-                            {CONFIGURABLE_ROLES.map(r => (
-                              <td key={r} style={{ textAlign: 'center', padding: '9px 14px' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={current.includes(r)}
-                                  onChange={() => toggleAccessRole(actionPerms, setActionPerms, action, r, ACTION_ACCESS)}
-                                  style={{ width: 15, height: 15, accentColor: 'var(--accent)', cursor: 'pointer' }}
-                                />
-                              </td>
-                            ))}
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
-              <Btn variant="primary" onClick={saveAccessPerms} disabled={accessBusy || !accessPermsDirty}>
-                <CheckCircle size={13} /> {accessBusy ? 'Saving…' : 'Save Access Rules'}
-              </Btn>
-              {accessMsg && <span style={{ fontSize: 13, color: accessMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)' }}>{accessMsg}</span>}
-            </div>
-          </div>
-          )
-        })()}
 
         {/* ── Cohort Management ─────────────────────────────────────────── */}
         <div style={{ marginTop: 32 }}>

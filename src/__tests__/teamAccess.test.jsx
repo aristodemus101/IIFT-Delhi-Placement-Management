@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+/**
+ * Team Access — the rebuilt committee-first screen.
+ *
+ * Replaces committees.test.jsx, which covered CommitteesSection: that
+ * component plus the flat member table beside it were two ways to do the same
+ * thing, so both are gone. These tests carry the behaviour that still matters
+ * onto the single screen that replaced them.
+ */
+import React from 'react'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, within, waitFor } from '@testing-library/react'
+import TeamAccessSection from '../pages/admin/TeamAccessSection'
+
+afterEach(cleanup)
+
+const GROUPS = [
+  { groupId: 'PC2628', label: 'PC 2026-28', startYear: 2026, endYear: 2028, active: true },
+  { groupId: 'PC2527', label: 'PC 2025-27', startYear: 2025, endYear: 2027, active: false },
+]
+
+const MEMBERS = [
+  { uid: 'u1', email: 'bobba_d28@iift.edu', displayName: 'Bobba Devishwar Reddy', role: 'convener', groupId: 'PC2628' },
+  { uid: 'u2', email: 'devjit_d28@iift.edu', displayName: 'Devjit A S', role: 'committee', groupId: 'PC2628' },
+  { uid: 'u3', email: 'arnav_d27@iift.edu', displayName: 'Arnav Joshi', role: 'committee', groupId: 'PC2527', pendingFirstLogin: true },
+  { uid: 'u4', email: 'divyaansh_d27@iift.edu', displayName: 'Divyaansh Mehta', role: 'admin', isMasterAdmin: true },
+  { uid: 'u5', email: 'sonali@iift.edu', displayName: 'Sonali', role: 'tpo' },
+  { uid: 'u6', email: 'preetitak@iift.edu', displayName: 'Preeti Tak', role: 'faculty_coordinator' },
+]
+
+const noop = async () => {}
+const base = {
+  groups: GROUPS, members: MEMBERS, isMasterAdmin: true, currentUid: 'u4', busy: false,
+  onSetRole: noop, onAddMember: noop, onRemoveMember: noop, onCreateGroup: noop, onToggleMaster: noop,
+}
+
+const renderIt = (over = {}) => render(<TeamAccessSection {...base} {...over} />)
+
+describe('committee cards', () => {
+  it('shows one card per committee with its member count', () => {
+    renderIt()
+    expect(screen.getByText('PC 2026-28')).toBeTruthy()
+    expect(screen.getByText(/2 members/)).toBeTruthy()
+  })
+
+  it('marks a committee that has ended', () => {
+    renderIt()
+    expect(screen.getByText('Ended')).toBeTruthy()
+  })
+
+  it('prompts when a committee has no officer yet', () => {
+    renderIt()
+    expect(screen.getByText(/no officers yet/)).toBeTruthy()
+  })
+
+  it('counts the officers when there are some', () => {
+    renderIt()
+    expect(screen.getByText(/1 officer$/)).toBeTruthy()
+  })
+
+  it('is collapsed until a card is clicked', () => {
+    renderIt()
+    expect(screen.queryByText('bobba_d28@iift.edu')).toBeNull()
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    expect(screen.getByText('bobba_d28@iift.edu')).toBeTruthy()
+  })
+
+  it('expands one committee at a time', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    expect(screen.getByText('bobba_d28@iift.edu')).toBeTruthy()
+    fireEvent.click(screen.getByText('PC 2025-27'))
+    expect(screen.queryByText('bobba_d28@iift.edu')).toBeNull()
+    expect(screen.getByText('arnav_d27@iift.edu')).toBeTruthy()
+  })
+
+  it('reports expansion state to assistive tech', () => {
+    renderIt()
+    const card = screen.getByText('PC 2026-28').closest('button')
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(card)
+    expect(card.getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
+describe('standing roles are kept separate from committees', () => {
+  it('lists admin, tpo and faculty outside any committee', () => {
+    renderIt()
+    const standing = screen.getByText('Standing roles').closest('section')
+    expect(within(standing).getByText('sonali@iift.edu')).toBeTruthy()
+    expect(within(standing).getByText('preetitak@iift.edu')).toBeTruthy()
+    expect(within(standing).getByText('divyaansh_d27@iift.edu')).toBeTruthy()
+  })
+
+  it('does not show committee members among the standing roles', () => {
+    renderIt()
+    const standing = screen.getByText('Standing roles').closest('section')
+    expect(within(standing).queryByText('bobba_d28@iift.edu')).toBeNull()
+  })
+})
+
+describe('changing a role', () => {
+  it('saves immediately and offers an undo', async () => {
+    const onSetRole = vi.fn().mockResolvedValue()
+    renderIt({ onSetRole })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    const select = screen.getByLabelText('Role for Devjit A S')
+    fireEvent.change(select, { target: { value: 'treasurer' } })
+    await waitFor(() => expect(onSetRole).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'u2' }), 'treasurer',
+    ))
+    expect(await screen.findByText(/is now Treasurer/)).toBeTruthy()
+    expect(screen.getByText('Undo')).toBeTruthy()
+  })
+
+  it('restores the previous role when undo is used', async () => {
+    const onSetRole = vi.fn().mockResolvedValue()
+    renderIt({ onSetRole })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    fireEvent.change(screen.getByLabelText('Role for Devjit A S'), { target: { value: 'convener' } })
+    fireEvent.click(await screen.findByText('Undo'))
+    await waitFor(() => expect(onSetRole).toHaveBeenLastCalledWith(
+      expect.objectContaining({ uid: 'u2' }), 'committee',
+    ))
+  })
+
+  it('offers the three offices plus committee', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    const opts = [...screen.getByLabelText('Role for Devjit A S').options].map((o) => o.text)
+    expect(opts).toContain('Convener')
+    expect(opts).toContain('Treasurer')
+    expect(opts).toContain('Assistant to the Convener')
+    expect(opts).toContain('Committee Member')
+  })
+
+  it('always includes the member\'s current role, even an unusual one', () => {
+    renderIt({
+      members: [{ uid: 'x', email: 'odd@iift.edu', displayName: 'Odd', role: 'tpo', groupId: 'PC2628' }],
+    })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    const opts = [...screen.getByLabelText('Role for Odd').options].map((o) => o.value)
+    expect(opts).toContain('tpo')
+  })
+
+  it('reports a failure instead of pretending it saved', async () => {
+    const onSetRole = vi.fn().mockRejectedValue(new Error('Permission denied'))
+    renderIt({ onSetRole })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    fireEvent.change(screen.getByLabelText('Role for Devjit A S'), { target: { value: 'convener' } })
+    expect(await screen.findByText('Permission denied')).toBeTruthy()
+  })
+})
+
+describe('what a non-master is shown', () => {
+  it('shows roles as read-only badges, with no controls', () => {
+    renderIt({ isMasterAdmin: false })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    expect(screen.queryByLabelText('Role for Devjit A S')).toBeNull()
+    expect(screen.getByText('Convener')).toBeTruthy()
+    expect(screen.queryByText('New committee')).toBeNull()
+    expect(screen.queryByText('Add member')).toBeNull()
+  })
+})
+
+describe('safety', () => {
+  it('never offers to remove yourself', () => {
+    renderIt()
+    const standing = screen.getByText('Standing roles').closest('section')
+    expect(within(standing).queryByLabelText('Remove divyaansh_d27@iift.edu')).toBeNull()
+    expect(within(standing).getByLabelText('Remove sonali@iift.edu')).toBeTruthy()
+  })
+
+  it('offers the master-admin toggle only on admins', () => {
+    renderIt()
+    const standing = screen.getByText('Standing roles').closest('section')
+    expect(within(standing).getByLabelText(/master admin/i)).toBeTruthy()
+    expect(within(standing).queryByLabelText(/Make sonali@iift.edu master admin/)).toBeNull()
+  })
+
+  it('flags someone who has never signed in', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('PC 2025-27'))
+    expect(screen.getByText('Has not signed in yet')).toBeTruthy()
+  })
+})
+
+describe('adding a member', () => {
+  it('sends the email, name and role for the open committee', async () => {
+    const onAddMember = vi.fn().mockResolvedValue()
+    renderIt({ onAddMember })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    fireEvent.click(screen.getByText('Add member'))
+    fireEvent.change(screen.getByPlaceholderText('name_d28@iift.edu'), { target: { value: 'New@IIFT.edu' } })
+    fireEvent.change(screen.getByPlaceholderText('Full name'), { target: { value: 'New Person' } })
+    fireEvent.click(screen.getByText('Add to committee'))
+    await waitFor(() => expect(onAddMember).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'new@iift.edu', displayName: 'New Person', role: 'committee', groupId: 'PC2628',
+    })))
+  })
+
+  it('refuses an invalid email rather than sending it', () => {
+    const onAddMember = vi.fn()
+    renderIt({ onAddMember })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    fireEvent.click(screen.getByText('Add member'))
+    fireEvent.change(screen.getByPlaceholderText('name_d28@iift.edu'), { target: { value: 'not-an-email' } })
+    fireEvent.click(screen.getByText('Add to committee'))
+    expect(screen.getByText('Enter a valid email address.')).toBeTruthy()
+    expect(onAddMember).not.toHaveBeenCalled()
+  })
+
+  it('reports a server refusal', async () => {
+    const onAddMember = vi.fn().mockRejectedValue(new Error('Already a member'))
+    renderIt({ onAddMember })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    fireEvent.click(screen.getByText('Add member'))
+    fireEvent.change(screen.getByPlaceholderText('name_d28@iift.edu'), { target: { value: 'x@iift.edu' } })
+    fireEvent.click(screen.getByText('Add to committee'))
+    expect(await screen.findByText('Already a member')).toBeTruthy()
+  })
+})
+
+describe('creating a committee', () => {
+  it('previews the id and tenure before creating', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('New committee'))
+    fireEvent.change(screen.getByDisplayValue(String(new Date().getFullYear())), { target: { value: '2027' } })
+    expect(screen.getByText('PC2729')).toBeTruthy()
+    expect(screen.getByText(/ending June 2029/)).toBeTruthy()
+  })
+
+  it('sends the derived id and years', async () => {
+    const onCreateGroup = vi.fn().mockResolvedValue()
+    renderIt({ onCreateGroup })
+    fireEvent.click(screen.getByText('New committee'))
+    fireEvent.change(screen.getByDisplayValue(String(new Date().getFullYear())), { target: { value: '2027' } })
+    fireEvent.click(screen.getByText('Create'))
+    await waitFor(() => expect(onCreateGroup).toHaveBeenCalledWith({
+      groupId: 'PC2729', label: 'PC 2027-2029', startYear: 2027, endYear: 2029,
+    }))
+  })
+})
