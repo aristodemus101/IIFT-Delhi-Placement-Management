@@ -10,7 +10,6 @@ service cloud.firestore {
     function isAuthed()      { return request.auth != null; }
     function isAdmin()              { return isAuthed() && roleData().role == 'admin'; }
     function isMasterAdmin()        { return isAuthed() && roleData().isMasterAdmin == true; }
-    function isCommittee()          { return isAuthed() && roleData().role == 'committee'; }
     function isTpo()                { return isAuthed() && roleData().role == 'tpo'; }
     function isFacultyCoordinator() { return isAuthed() && roleData().role == 'faculty_coordinator'; }
     // ── PC officers (docs/IAM.md §2.2) ────────────────────────────────────
