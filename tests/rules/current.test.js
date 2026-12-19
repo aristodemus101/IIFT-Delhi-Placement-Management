@@ -1,0 +1,415 @@
+/**
+ * CHARACTERIZATION tests for firestore.rules as it exists today.
+ *
+ * Written BEFORE the IAM rules change so the current behaviour is pinned: if
+ * a later phase alters who can do what, these fail and the change has to be a
+ * reviewed decision rather than an accident. Before this file, firestore.rules
+ * in this repo had no tests at all (docs/IAM.md §5, R4).
+ */
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
+import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
+import { makeEnv, seedRole, seedDoc, seedBatch, studentDoc } from './helpers.js'
+
+let env
+
+beforeAll(async () => { env = await makeEnv() })
+afterAll(async () => { await env.cleanup() })
+afterEach(async () => { await env.clearFirestore() })
+
+const as = (uid) => env.authenticatedContext(uid).firestore()
+const anon = () => env.unauthenticatedContext().firestore()
+
+// The four roles that exist today.
+const LEGACY_ROLES = ['admin', 'committee', 'tpo', 'faculty_coordinator']
+
+describe('students — committee reads, admin writes', () => {
+  it.each(LEGACY_ROLES)('%s read matches hasRole()', async (role) => {
+    await seedRole(env, 'u1', role)
+    await seedDoc(env, 'students/s1', studentDoc())
+    const op = as('u1').doc('students/s1').get()
+    await (['admin', 'committee'].includes(role) ? assertSucceeds(op) : assertFails(op))
+  })
+
+  it.each(LEGACY_ROLES)('%s create matches isAdmin() + valid cohort', async (role) => {
+    await seedRole(env, 'u1', role)
+    await seedBatch(env)
+    const op = as('u1').doc('students/new').set(studentDoc())
+    await (role === 'admin' ? assertSucceeds(op) : assertFails(op))
+  })
+
+  // hasValidCohort(): the cohort must name an existing batches/ doc.
+  it('admin cannot create a student in a cohort that has no batch doc', async () => {
+    await seedRole(env, 'admin1', 'admin')
+    await assertFails(as('admin1').doc('students/new').set(studentDoc('9999-0000')))
+  })
+
+  it('admin cannot create a student with a missing or empty cohort', async () => {
+    await seedRole(env, 'admin1', 'admin')
+    await seedBatch(env)
+    await assertFails(as('admin1').doc('students/a').set({ name: 'X' }))
+    await assertFails(as('admin1').doc('students/b').set({ name: 'X', cohort: '' }))
+  })
+
+  it('only admin deletes a student', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedRole(env, 'a1', 'admin')
+    await seedDoc(env, 'students/s1', studentDoc())
+    await assertFails(as('c1').doc('students/s1').delete())
+    await assertSucceeds(as('a1').doc('students/s1').delete())
+  })
+
+  it('denies an unauthenticated caller', async () => {
+    await seedDoc(env, 'students/s1', studentDoc())
+    await assertFails(anon().doc('students/s1').get())
+    await assertFails(anon().doc('students/s2').set(studentDoc()))
+  })
+
+  // A signed-in user with NO roles/ doc at all: roleData() reads a missing doc.
+  it('denies a signed-in user who has no role document', async () => {
+    await seedDoc(env, 'students/s1', studentDoc())
+    await assertFails(as('norole').doc('students/s1').get())
+  })
+})
+
+describe('pendingChanges — propose vs review', () => {
+  const proposal = (uid, extra = {}) => ({
+    proposedBy: uid, status: 'pending', kind: 'place', studentId: 's1', ...extra,
+  })
+
+  it.each(LEGACY_ROLES)('%s can read the queue only with hasRole()', async (role) => {
+    await seedRole(env, 'u1', role)
+    await seedDoc(env, 'pendingChanges/p1', proposal('other'))
+    const op = as('u1').doc('pendingChanges/p1').get()
+    await (['admin', 'committee'].includes(role) ? assertSucceeds(op) : assertFails(op))
+  })
+
+  it('admin and committee may propose for themselves', async () => {
+    for (const role of ['admin', 'committee']) {
+      await seedRole(env, `u-${role}`, role)
+      await assertSucceeds(as(`u-${role}`).doc(`pendingChanges/p-${role}`).set(proposal(`u-${role}`)))
+    }
+  })
+
+  it('cannot propose on someone else’s behalf', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await assertFails(as('c1').doc('pendingChanges/p1').set(proposal('someone-else')))
+  })
+
+  it('cannot create a proposal that is already approved', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await assertFails(as('c1').doc('pendingChanges/p1').set(proposal('c1', { status: 'approved' })))
+  })
+
+  // The four-eyes rule: a different admin must review.
+  it('an admin cannot approve their OWN proposal', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedDoc(env, 'pendingChanges/p1', proposal('a1'))
+    await assertFails(as('a1').doc('pendingChanges/p1').update({ status: 'approved' }))
+  })
+
+  it('a different admin can approve or reject', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedRole(env, 'a2', 'admin')
+    await seedDoc(env, 'pendingChanges/p1', proposal('a1'))
+    await assertSucceeds(as('a2').doc('pendingChanges/p1').update({ status: 'approved' }))
+    await seedDoc(env, 'pendingChanges/p2', proposal('a1'))
+    await assertSucceeds(as('a2').doc('pendingChanges/p2').update({ status: 'rejected' }))
+  })
+
+  it('a committee member cannot approve anything', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedRole(env, 'c2', 'committee')
+    await seedDoc(env, 'pendingChanges/p1', proposal('c2'))
+    await assertFails(as('c1').doc('pendingChanges/p1').update({ status: 'approved' }))
+  })
+
+  it('a proposer may withdraw their own pending proposal', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedDoc(env, 'pendingChanges/p1', proposal('c1'))
+    await assertSucceeds(as('c1').doc('pendingChanges/p1')
+      .update({ status: 'withdrawn', withdrawnBy: 'c1' }))
+  })
+
+  it('cannot withdraw someone else’s proposal', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedRole(env, 'c2', 'committee')
+    await seedDoc(env, 'pendingChanges/p1', proposal('c2'))
+    await assertFails(as('c1').doc('pendingChanges/p1')
+      .update({ status: 'withdrawn', withdrawnBy: 'c1' }))
+  })
+
+  it('cannot rewrite proposedBy while updating', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedRole(env, 'a2', 'admin')
+    await seedDoc(env, 'pendingChanges/p1', proposal('a1'))
+    await assertFails(as('a2').doc('pendingChanges/p1')
+      .update({ status: 'approved', proposedBy: 'a2' }))
+  })
+
+  it('an already-decided proposal cannot be re-decided', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedRole(env, 'a2', 'admin')
+    await seedDoc(env, 'pendingChanges/p1', proposal('a1', { status: 'approved' }))
+    await assertFails(as('a2').doc('pendingChanges/p1').update({ status: 'rejected' }))
+  })
+})
+
+describe('roles — who may change a role', () => {
+  it('any signed-in user can read roles (needed to resolve their own)', async () => {
+    await seedRole(env, 'u1', 'tpo')
+    await assertSucceeds(as('u1').doc('roles/u1').get())
+    await assertSucceeds(as('u1').doc('roles/other').get())
+  })
+
+  it('only a master admin may update or delete a role', async () => {
+    await seedRole(env, 'a1', 'admin')                        // admin, NOT master
+    await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
+    await seedRole(env, 'victim', 'committee')
+    await assertFails(as('a1').doc('roles/victim').update({ role: 'admin' }))
+    await assertSucceeds(as('m1').doc('roles/victim').update({ role: 'admin' }))
+    await assertSucceeds(as('m1').doc('roles/victim').delete())
+  })
+
+  it('a committee member cannot promote themselves', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await assertFails(as('c1').doc('roles/c1').update({ role: 'admin' }))
+    await assertFails(as('c1').doc('roles/c1').update({ isMasterAdmin: true }))
+  })
+
+  // NOTE: self-create is intentionally open in this repo (the allowlist is
+  // enforced client-side in AuthContext). Pinned here so the behaviour is
+  // visible and a future change to it is deliberate.
+  it('a signed-in user CAN create their own role doc (bootstrap path)', async () => {
+    await assertSucceeds(as('fresh').doc('roles/fresh').set({ role: 'committee' }))
+  })
+
+  it('but cannot create a role doc for someone else', async () => {
+    await assertFails(as('fresh').doc('roles/another').set({ role: 'admin' }))
+  })
+})
+
+describe('auditLog — append-only', () => {
+  it('admin may append; nobody may modify or delete', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
+    await assertSucceeds(as('a1').doc('auditLog/e1').set({ action: 'x' }))
+    await seedDoc(env, 'auditLog/e2', { action: 'y' })
+    await assertFails(as('a1').doc('auditLog/e2').update({ action: 'tampered' }))
+    await assertFails(as('a1').doc('auditLog/e2').delete())
+    // Not even a master admin can rewrite history.
+    await assertFails(as('m1').doc('auditLog/e2').update({ action: 'tampered' }))
+    await assertFails(as('m1').doc('auditLog/e2').delete())
+  })
+
+  it('committee may read but not append', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedDoc(env, 'auditLog/e1', { action: 'x' })
+    await assertSucceeds(as('c1').doc('auditLog/e1').get())
+    await assertFails(as('c1').doc('auditLog/e2').set({ action: 'forged' }))
+  })
+
+  it('tpo and faculty cannot read the audit log', async () => {
+    await seedDoc(env, 'auditLog/e1', { action: 'x' })
+    for (const role of ['tpo', 'faculty_coordinator']) {
+      await seedRole(env, `u-${role}`, role)
+      await assertFails(as(`u-${role}`).doc('auditLog/e1').get())
+    }
+  })
+})
+
+describe('config — the apolloUsage budget is untouchable from a client', () => {
+  it('nobody may write apolloUsage, not even a master admin', async () => {
+    await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
+    await seedDoc(env, 'config/apolloUsage', { credits: 100 })
+    await assertFails(as('m1').doc('config/apolloUsage').update({ credits: 999999 }))
+  })
+
+  it('only a master admin may write the allowlist', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
+    await seedDoc(env, 'config/authorizedUsers', { emails: [] })
+    await assertFails(as('a1').doc('config/authorizedUsers').update({ emails: ['x@y.z'] }))
+    await assertSucceeds(as('m1').doc('config/authorizedUsers').update({ emails: ['x@y.z'] }))
+  })
+
+  it('an admin may write other config docs', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await assertSucceeds(as('a1').doc('config/pageAccess').set({ roster: ['admin'] }))
+  })
+
+  it('a committee member may read config but not write it', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedDoc(env, 'config/pageAccess', { roster: ['admin'] })
+    await assertSucceeds(as('c1').doc('config/pageAccess').get())
+    await assertFails(as('c1').doc('config/pageAccess').set({ roster: ['committee'] }))
+  })
+})
+
+describe('outreachContacts — the data/page split (docs/IAM.md §2.3)', () => {
+  // The documented inconsistency: rules let EVERY recognised role read the
+  // contact data, while PAGE_ACCESS.outreach lists only admin + committee.
+  it.each(LEGACY_ROLES)('%s can READ outreach contacts (hasAnyRole)', async (role) => {
+    await seedRole(env, 'u1', role)
+    await seedDoc(env, 'outreachContacts/c1', { name: 'X', company: 'Y' })
+    await assertSucceeds(as('u1').doc('outreachContacts/c1').get())
+  })
+
+  it.each(LEGACY_ROLES)('%s write matches hasRole()', async (role) => {
+    await seedRole(env, 'u1', role)
+    const op = as('u1').doc('outreachContacts/new').set({ name: 'X' })
+    await (['admin', 'committee'].includes(role) ? assertSucceeds(op) : assertFails(op))
+  })
+
+  it('only admin deletes a contact', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedRole(env, 'a1', 'admin')
+    await seedDoc(env, 'outreachContacts/c1', { name: 'X' })
+    await assertFails(as('c1').doc('outreachContacts/c1').delete())
+    await assertSucceeds(as('a1').doc('outreachContacts/c1').delete())
+  })
+
+  it('nobody may write the apollo call ledger', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await assertFails(as('a1').doc('apolloCallLog/x').set({ at: 1 }))
+  })
+})
+
+describe('intel', () => {
+  it.each(LEGACY_ROLES)('%s can read intel (hasAnyRole)', async (role) => {
+    await seedRole(env, 'u1', role)
+    await seedDoc(env, 'intel/i1', { company: 'X', createdBy: 'someone' })
+    await assertSucceeds(as('u1').doc('intel/i1').get())
+  })
+
+  it('admin and committee create, stamping their own uid', async () => {
+    for (const role of ['admin', 'committee']) {
+      await seedRole(env, `u-${role}`, role)
+      await assertSucceeds(as(`u-${role}`).doc(`intel/i-${role}`)
+        .set({ company: 'X', createdBy: `u-${role}` }))
+    }
+  })
+
+  it('cannot create intel attributed to someone else', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await assertFails(as('c1').doc('intel/i1').set({ company: 'X', createdBy: 'other' }))
+  })
+
+  it('cannot update intel attributed to someone else', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedDoc(env, 'intel/i1', { company: 'X', createdBy: 'c1' })
+    await assertFails(as('c1').doc('intel/i1').update({ company: 'Z', updatedBy: 'other' }))
+    await assertSucceeds(as('c1').doc('intel/i1').update({ company: 'Z', updatedBy: 'c1' }))
+  })
+
+  it('tpo and faculty cannot write intel', async () => {
+    for (const role of ['tpo', 'faculty_coordinator']) {
+      await seedRole(env, `u-${role}`, role)
+      await assertFails(as(`u-${role}`).doc(`intel/x-${role}`)
+        .set({ company: 'X', createdBy: `u-${role}` }))
+    }
+  })
+
+  it('only admin hard-deletes intel', async () => {
+    await seedRole(env, 'c1', 'committee')
+    await seedRole(env, 'a1', 'admin')
+    await seedDoc(env, 'intel/i1', { company: 'X', createdBy: 'c1' })
+    await assertFails(as('c1').doc('intel/i1').delete())
+    await assertSucceeds(as('a1').doc('intel/i1').delete())
+  })
+})
+
+describe('tpoProfiles — a TPO owns their own outreach', () => {
+  it('a TPO reads and writes only their own profile', async () => {
+    await seedRole(env, 'tpo1', 'tpo')
+    await seedRole(env, 'tpo2', 'tpo')
+    await seedDoc(env, 'tpoProfiles/tpo2', { email: 'tpo2@iift.edu' })
+    await assertSucceeds(as('tpo1').doc('tpoProfiles/tpo1').set({ email: 'tpo1@iift.edu' }))
+    await assertFails(as('tpo1').doc('tpoProfiles/tpo2').get())
+    await assertFails(as('tpo1').doc('tpoProfiles/tpo2').update({ email: 'hacked' }))
+  })
+
+  it('admin and faculty can read any TPO profile; committee cannot', async () => {
+    await seedDoc(env, 'tpoProfiles/tpo1', { email: 'tpo1@iift.edu' })
+    for (const role of ['admin', 'faculty_coordinator']) {
+      await seedRole(env, `u-${role}`, role)
+      await assertSucceeds(as(`u-${role}`).doc('tpoProfiles/tpo1').get())
+    }
+    await seedRole(env, 'c1', 'committee')
+    await assertFails(as('c1').doc('tpoProfiles/tpo1').get())
+  })
+
+  it('a TPO writes outreach entries stamped with their own uid', async () => {
+    await seedRole(env, 'tpo1', 'tpo')
+    await seedDoc(env, 'tpoProfiles/tpo1', { email: 'tpo1@iift.edu' })
+    await assertSucceeds(as('tpo1').doc('tpoProfiles/tpo1/outreach/o1')
+      .set({ company: 'X', createdBy: 'tpo1' }))
+    await assertFails(as('tpo1').doc('tpoProfiles/tpo1/outreach/o2')
+      .set({ company: 'X', createdBy: 'someone-else' }))
+  })
+
+  it('a TPO cannot write into another TPO’s outreach', async () => {
+    await seedRole(env, 'tpo1', 'tpo')
+    await seedDoc(env, 'tpoProfiles/tpo2', { email: 'tpo2@iift.edu' })
+    await assertFails(as('tpo1').doc('tpoProfiles/tpo2/outreach/o1')
+      .set({ company: 'X', createdBy: 'tpo1' }))
+  })
+
+  it('faculty can read TPO outreach but not write it', async () => {
+    await seedRole(env, 'f1', 'faculty_coordinator')
+    await seedDoc(env, 'tpoProfiles/tpo1/outreach/o1', { company: 'X', createdBy: 'tpo1' })
+    await assertSucceeds(as('f1').doc('tpoProfiles/tpo1/outreach/o1').get())
+    await assertFails(as('f1').doc('tpoProfiles/tpo1/outreach/o2')
+      .set({ company: 'Y', createdBy: 'f1' }))
+  })
+})
+
+describe('batches and opportunities', () => {
+  it('every recognised role reads batches', async () => {
+    await seedBatch(env)
+    for (const role of LEGACY_ROLES) {
+      await seedRole(env, `u-${role}`, role)
+      await assertSucceeds(as(`u-${role}`).doc('batches/2026-2028').get())
+    }
+  })
+
+  it('admin creates a batch; only a master admin deletes one', async () => {
+    await seedRole(env, 'a1', 'admin')
+    await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
+    await assertSucceeds(as('a1').doc('batches/2027-2029').set({ cohort: '2027-2029' }))
+    await seedBatch(env)
+    await assertFails(as('a1').doc('batches/2026-2028').delete())
+    await assertSucceeds(as('m1').doc('batches/2026-2028').delete())
+  })
+
+  it('any signed-in user reads opportunities; only admin writes', async () => {
+    await seedDoc(env, 'opportunities/o1', { company: 'X' })
+    await seedRole(env, 'c1', 'committee')
+    await assertSucceeds(as('c1').doc('opportunities/o1').get())
+    await assertFails(as('c1').doc('opportunities/o1').update({ company: 'Z' }))
+    await seedRole(env, 'a1', 'admin')
+    await assertSucceeds(as('a1').doc('opportunities/o1').update({ company: 'Z' }))
+  })
+
+  it('opportunity subcollections follow the same rule', async () => {
+    await seedDoc(env, 'opportunities/o1/applicants/s1', { studentId: 's1' })
+    await seedRole(env, 'c1', 'committee')
+    await seedRole(env, 'a1', 'admin')
+    await assertSucceeds(as('c1').doc('opportunities/o1/applicants/s1').get())
+    await assertFails(as('c1').doc('opportunities/o1/applicants/s1').update({ stage: 'x' }))
+    await assertSucceeds(as('a1').doc('opportunities/o1/applicants/s1').update({ stage: 'x' }))
+  })
+})
+
+describe('userPrefs and the catch-all deny', () => {
+  it('a user reads and writes only their own prefs', async () => {
+    await seedRole(env, 'u1', 'committee')
+    await assertSucceeds(as('u1').doc('userPrefs/u1').set({ cols: [] }))
+    await assertFails(as('u1').doc('userPrefs/u2').set({ cols: [] }))
+  })
+
+  it('denies an unknown collection to everyone', async () => {
+    await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
+    await assertFails(as('m1').doc('somethingElse/x').set({ a: 1 }))
+    await assertFails(as('m1').doc('somethingElse/x').get())
+  })
+})
