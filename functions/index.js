@@ -658,3 +658,8 @@ exports.apolloPhoneWebhook = onRequest(
     }
   }
 )
+
+// ── IAM (PC committees, officer roles, membership) ───────────────────────────
+// Required AFTER initializeApp() above, which iam.js deliberately does not
+// call itself. See docs/IAM.md §3.
+Object.assign(exports, require("./iam"))
