@@ -38,7 +38,10 @@ const db = () => getFirestore()
 // tokens — neither of which needs real credentials to be exercised.
 let authImpl = null
 const authService = () => authImpl || getAuth()
-exports.__setAuthForTests = (impl) => { authImpl = impl }
+// Only exposed under the emulator / test runner, never in a deployed runtime.
+if (process.env.FUNCTIONS_EMULATOR || process.env.NODE_ENV === 'test' || process.env.VITEST) {
+  exports.__setAuthForTests = (impl) => { authImpl = impl }
+}
 
 const requiresGroup = (role) => PC_ROLES.includes(role)
 
