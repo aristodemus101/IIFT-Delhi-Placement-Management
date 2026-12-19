@@ -13,10 +13,34 @@ service cloud.firestore {
     function isCommittee()          { return isAuthed() && roleData().role == 'committee'; }
     function isTpo()                { return isAuthed() && roleData().role == 'tpo'; }
     function isFacultyCoordinator() { return isAuthed() && roleData().role == 'faculty_coordinator'; }
-    // hasRole: placement committee roles (students/pipeline data)
-    function hasRole()              { return isAuthed() && roleData().role in ['admin', 'committee']; }
+    // ── PC officers (docs/IAM.md §2.2) ────────────────────────────────────
+    // Convener, Treasurer and Assistant to the Convener are first-class roles
+    // beside 'committee'. They hold every committee permission plus the
+    // elevated ones: approving placement proposals, writing student records
+    // and managing intel. They do NOT get student deletion or financials —
+    // those stay admin-only.
+    function isOfficer() {
+      return isAuthed() && roleData().role in ['convener', 'treasurer', 'assistant_convener'];
+    }
+
+    // hasRole: placement committee roles (students/pipeline data).
+    // Officers are included so they see everything a committee member does.
+    function hasRole() {
+      return isAuthed() && roleData().role in [
+        'admin', 'committee', 'convener', 'treasurer', 'assistant_convener'
+      ];
+    }
     // hasAnyRole: any recognised role (for non-sensitive shared config)
-    function hasAnyRole()           { return isAuthed() && roleData().role in ['admin', 'committee', 'tpo', 'faculty_coordinator']; }
+    function hasAnyRole() {
+      return isAuthed() && roleData().role in [
+        'admin', 'committee', 'convener', 'treasurer', 'assistant_convener',
+        'tpo', 'faculty_coordinator'
+      ];
+    }
+    // Who may write student records and approve placement decisions: admin
+    // plus the three offices. A plain committee member proposes only.
+    function canWriteStudents()     { return isAdmin() || isOfficer(); }
+    function canApprove()           { return isAdmin() || isOfficer(); }
     function canViewTpoData()       { return isAdmin() || isFacultyCoordinator(); }
 
     function hasValidCohort() {
@@ -29,7 +53,9 @@ service cloud.firestore {
     // Committee members: read only. Admins: read + write.
     match /students/{id} {
       allow read:           if hasRole();
-      allow create, update: if isAdmin() && hasValidCohort();
+      // Officers may author student records; deletion stays admin-only
+      // because it is unrecoverable (docs/IAM.md §2.3).
+      allow create, update: if canWriteStudents() && hasValidCohort();
       allow delete:         if isAdmin();
     }
 
@@ -40,7 +66,7 @@ service cloud.firestore {
     match /pendingChanges/{id} {
       allow read: if hasRole();
 
-      allow create: if (isAdmin() || isCommittee())
+      allow create: if hasRole()
         && request.resource.data.proposedBy == request.auth.uid
         && request.resource.data.status    == 'pending';
 
@@ -50,13 +76,15 @@ service cloud.firestore {
         && request.resource.data.proposedBy == resource.data.proposedBy
         && (
           (
-            isAdmin()
+            // Admin or a PC officer reviews. The four-eyes rule holds for
+            // both: nobody approves their own proposal.
+            canApprove()
             && resource.data.proposedBy != request.auth.uid
             && request.resource.data.status in ['approved', 'rejected']
           )
           ||
           (
-            (isAdmin() || isCommittee())
+            hasRole()
             && resource.data.proposedBy == request.auth.uid
             && request.resource.data.status == 'withdrawn'
             && request.resource.data.withdrawnBy == request.auth.uid
@@ -80,7 +108,7 @@ service cloud.firestore {
     // Immutable. Admins can append; nobody can modify or delete.
     match /auditLog/{id} {
       allow read:          if hasRole();
-      allow create:        if isAdmin();
+      allow create:        if canWriteStudents();
       allow update, delete: if false;
     }
 
@@ -155,16 +183,16 @@ service cloud.firestore {
     // Only admins can create/update/delete opportunities and advance stages.
     match /opportunities/{oppId} {
       allow read: if isAuthed();
-      allow write: if isAdmin();
+      allow write: if canWriteStudents();
 
       match /stages/{stageId} {
         allow read: if isAuthed();
-        allow write: if isAdmin();
+        allow write: if canWriteStudents();
       }
 
       match /applicants/{applicantId} {
         allow read: if isAuthed();
-        allow write: if isAdmin();
+        allow write: if canWriteStudents();
       }
     }
 
@@ -206,11 +234,27 @@ service cloud.firestore {
     // _deleted records are readable (needed for audit trail) but filtered client-side.
     match /intel/{docId} {
       allow read:          if hasAnyRole();
-      allow create:        if (isAdmin() || isCommittee())
+      allow create:        if hasRole()
                              && request.resource.data.createdBy == request.auth.uid;
-      allow update:        if (isAdmin() || isCommittee())
+      allow update:        if hasRole()
                              && request.resource.data.updatedBy == request.auth.uid;
-      allow delete:        if isAdmin();
+      // Officers may remove intel records; plain committee members cannot.
+      allow delete:        if isAdmin() || isOfficer();
+    }
+
+    // ── PC Groups (Placement Committee cohorts) ──────────────────────────────
+    // One doc per committee cohort: PC2527, PC2628 (docs/IAM.md §2.1).
+    // DISTINCT from batches/ — a PC group says who ADMINISTERS, a batch says
+    // which students are administered. Per the approved scope, groups are
+    // organisational + tenure only: belonging to PC2628 does not restrict
+    // which students or opportunities you can see.
+    //
+    // Readable by any recognised role so the UI can label a person's cohort.
+    // All writes go through the IAM callables (Admin SDK, bypasses these
+    // rules) so the lockout guards and audit entries cannot be skipped.
+    match /pcGroups/{groupId} {
+      allow read:  if hasAnyRole();
+      allow write: if false;
     }
 
     // Deny everything else
