@@ -675,8 +675,23 @@ function ContactCard({ c, copiedKey, onCopy, onMarkSpoc, onMarkImportant, canMar
           {initials}
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4, minWidth: 0 }}>
+            <span
+              title={c.name || 'Unnamed'}
+              style={{
+                // flex:1 + minWidth:0 so the name CLAIMS the row instead of
+                // being the only thing that shrinks. It was collapsing to
+                // "Pra…" because the stars, Copy and badge all held width
+                // while the name had none of its own.
+                flex: '1 1 auto', minWidth: 0,
+                fontSize: 14, fontWeight: 700, color: 'var(--text)',
+                lineHeight: 1.25,
+                // Wrap to a second line rather than truncate: a contact card
+                // whose contact cannot be read is not a contact card.
+                display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                overflow: 'hidden', wordBreak: 'break-word',
+              }}
+            >
               {c.name || 'Unnamed'}
             </span>
             {canMark ? (
@@ -722,26 +737,39 @@ function ContactCard({ c, copiedKey, onCopy, onMarkSpoc, onMarkImportant, canMar
             ) : null}
           </div>
           {c.title && (
-            <div style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div
+              title={c.title}
+              style={{
+                fontSize: 12, color: 'var(--text-3)', lineHeight: 1.3,
+                // "Chief Executi…" tells a reader nothing. Two lines, then
+                // clamp — the seniority is usually in the first few words.
+                display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                overflow: 'hidden', wordBreak: 'break-word',
+              }}
+            >
               {c.title}
             </div>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          <button
-            onClick={() => onCopy(allKey, buildContactText(c))}
-            title="Copy all details"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4, background: 'none', cursor: 'pointer',
-              border: '1px solid var(--border)', borderRadius: 6, padding: '3px 7px',
-              fontSize: 11, fontWeight: 600, color: copiedKey === allKey ? 'var(--green-text)' : 'var(--text-2)',
-              fontFamily: 'var(--font-sans)',
-            }}
-          >
-            {copiedKey === allKey ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
-          </button>
-          <Badge color={confColor}>{c.matchConfidence || 'n/a'}</Badge>
-        </div>
+      </div>
+
+      {/* Copy and the match badge used to share the NAME's line, where they
+          held fixed width and squeezed it to "Pra…". They are secondary to
+          knowing who the person is, so they get their own row. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button
+          onClick={() => onCopy(allKey, buildContactText(c))}
+          title="Copy all details"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 4, background: 'none', cursor: 'pointer',
+            border: '1px solid var(--border)', borderRadius: 6, padding: '3px 7px',
+            fontSize: 11, fontWeight: 600, color: copiedKey === allKey ? 'var(--green-text)' : 'var(--text-2)',
+            fontFamily: 'var(--font-sans)',
+          }}
+        >
+          {copiedKey === allKey ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
+        </button>
+        <Badge color={confColor}>{c.matchConfidence || 'n/a'}</Badge>
       </div>
 
       {/* Company — the key outreach field: its own line, always fully shown (wraps, never clipped) */}
