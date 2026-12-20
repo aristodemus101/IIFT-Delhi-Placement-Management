@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Users, Linkedin, Phone, Mail, MessageSquare, PhoneOff, ChevronRight,
-  SlidersHorizontal, AlertCircle, RotateCw,
+  SlidersHorizontal, AlertCircle, RotateCw, Link2, Check,
 } from 'lucide-react'
 import { PageHeader, Badge, Btn, TabBar, Spinner } from '../components/UI'
 import { SearchBox, Combobox, Chip, SkeletonRows, Toast, useToast, Pager } from '../components/AlumUI'
@@ -14,6 +15,7 @@ import {
   filterAlumni, sortAlumni, facetCounts, pageList, initialsOf,
   activeFilterCount, EMPTY_FILTERS, SORTS, SORT_LABELS,
   CALL_STATUSES, CALL_STATUS_COLOR, resolveAssignment,
+  filtersToParams, paramsToFilters,
 } from '../lib/alumni'
 import AlumProfilePanel from './alum/AlumProfilePanel'
 import AlumAssignmentTab from './alum/AlumAssignmentTab'
@@ -37,7 +39,13 @@ export default function AlumBasePage() {
   const prefs = useRef(loadPrefs()).current
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div style={{
+      display: 'flex', flexDirection: 'column',
+      // height:100% + overflow:hidden keeps this page inside the Outlet's own
+      // scroll container. Without the hidden, a tall page (200 rows) spills
+      // out and the OUTER container scrolls the whole app instead of the list.
+      height: '100%', minHeight: 0, overflow: 'hidden',
+    }}>
       <PageHeader
         title="Alum Base"
         subtitle={tab === 'assign' ? 'Assign cohorts to PC members' : 'IIFT alumni directory'}
@@ -64,12 +72,18 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
   const { assignments } = useCohortAssignments()
   const { toast, show, dismiss, runUndo } = useToast()
 
-  const [rawQuery, setRawQuery] = useState('')
+  // The URL is the source of truth for the view, so a filtered search can be
+  // copied and shared. Initial state is read from it; changes write back.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initial = useRef(paramsToFilters(searchParams.toString())).current
+
+  const [rawQuery, setRawQuery] = useState(initial.filters.query || '')
   const query = useDebounced(rawQuery, 250)
-  const [filters, setFilters] = useState({ ...EMPTY_FILTERS })
-  const [sort, setSort] = useState(prefs.sort || SORTS.BATCH_DESC)
-  const [pageSize, setPageSize] = useState(prefs.pageSize || 50)
-  const [page, setPage] = useState(1)
+  const [filters, setFilters] = useState(initial.filters)
+  const [sort, setSort] = useState(initial.sort || prefs.sort || SORTS.BATCH_DESC)
+  const [pageSize, setPageSize] = useState(initial.pageSize || prefs.pageSize || 50)
+  const [page, setPage] = useState(initial.page || 1)
+  const [copied, setCopied] = useState(false)
   const [openId, setOpenId] = useState(null)
   const [showFilters, setShowFilters] = useState(false)
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 900)
@@ -83,6 +97,22 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
   }, [])
 
   useEffect(() => { savePrefs({ ...prefs, sort, pageSize }) }, [sort, pageSize, prefs])
+
+  // Mirror the view into the address bar. replace:true so filtering does not
+  // fill the back button with every keystroke.
+  useEffect(() => {
+    const next = filtersToParams({ ...filters, query }, { sort, page, pageSize })
+    if (next !== searchParams.toString()) {
+      setSearchParams(next, { replace: true })
+    }
+  }, [filters, query, sort, page, pageSize, searchParams, setSearchParams])
+
+  const copyLink = useCallback(() => {
+    navigator.clipboard?.writeText(window.location.href).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    }).catch(() => {})
+  }, [])
 
   // Who owns each alum: manual override beats the cohort rule.
   const ownerOf = useCallback(
@@ -184,7 +214,7 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
       {/* Stats: click to filter, click again to clear. */}
       <div style={{
         display: 'flex', gap: 8, flexWrap: 'wrap', padding: '10px 24px',
@@ -244,6 +274,14 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
         {nFilters || query ? (
           <Btn size="sm" variant="ghost" onClick={clearAll}>Clear all</Btn>
         ) : null}
+        <Btn
+          size="sm"
+          variant="ghost"
+          onClick={copyLink}
+          title="Copy a link to this exact search and set of filters"
+        >
+          {copied ? <><Check size={13} /> Copied</> : <><Link2 size={13} /> Copy link</>}
+        </Btn>
       </div>
 
       {showFilters ? (
@@ -351,6 +389,14 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
             onOpen={setOpenId}
           />
         )}
+        {sorted.length > 0 && page >= totalPages ? (
+          <p style={{
+            margin: 0, padding: '18px 24px', textAlign: 'center',
+            fontSize: 'var(--text-sm)', color: 'var(--text-3)',
+          }}>
+            End of results · {sorted.length.toLocaleString('en-IN')} alumni
+          </p>
+        ) : null}
       </div>
 
       {sorted.length > 0 ? (
@@ -361,7 +407,13 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
           pageSize={pageSize}
           pageList={pageList(page, totalPages)}
           onPage={goPage}
-          onPageSize={(n) => { setPageSize(n); setPage(1) }}
+          onPageSize={(n) => {
+            setPageSize(n)
+            setPage(1)
+            // Without this, switching 50 -> 200 leaves the reader scrolled
+            // deep inside a page that no longer has those rows.
+            listRef.current?.scrollTo({ top: 0, behavior: 'auto' })
+          }}
           narrow={narrow}
         />
       ) : null}

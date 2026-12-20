@@ -40,14 +40,34 @@ const COHORT_ASSIGNMENTS = 'alumCohortAssignments'
 const PCS = 'alumPcs'
 
 // ── Directory ────────────────────────────────────────────────────────────────
-export function useAlumniDirectory() {
-  const [alumni, setAlumni] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [progress, setProgress] = useState(0)   // 0..1, for the real first load
+/**
+ * MODULE-LEVEL CACHE. The directory is ~10k documents: fetching it per mount
+ * made every tab switch re-download the whole corpus, and because both the
+ * Directory and the Assignment tab use this hook, moving between them fetched
+ * it twice. Holding the result outside React means it survives unmount, so the
+ * fetch happens once per signed-in session and every later mount is instant.
+ *
+ * Keyed by uid so signing in as someone else never serves the previous user's
+ * data. An in-flight promise is shared, so two components mounting together
+ * make one request, not two.
+ */
+let cache = { uid: null, rows: null, at: 0 }
+let inflight = null
+const subscribers = new Set()
 
-  const reload = useCallback(async () => {
-    setLoading(true); setError(''); setProgress(0)
+const notify = () => { for (const fn of subscribers) fn() }
+
+/** Drop the cache — used on sign-out and by an explicit refresh. */
+export function clearAlumniCache() {
+  cache = { uid: null, rows: null, at: 0 }
+  inflight = null
+  notify()
+}
+
+async function fetchAlumni(uid) {
+  if (cache.uid === uid && cache.rows) return cache.rows
+  if (inflight) return inflight
+  inflight = (async () => {
     try {
       // Soft-deleted records stay in Firestore (restore must bring back
       // comments and calls), so they are filtered out here rather than
@@ -56,8 +76,27 @@ export function useAlumniDirectory() {
       const out = new Array(snap.size)
       let i = 0
       snap.forEach((d) => { out[i++] = { id: d.id, ...d.data() } })
-      setAlumni(out)
-      setProgress(1)
+      cache = { uid, rows: out, at: Date.now() }
+      notify()
+      return out
+    } finally {
+      inflight = null
+    }
+  })()
+  return inflight
+}
+
+export function useAlumniDirectory() {
+  const [alumni, setAlumni] = useState(() => cache.rows || [])
+  const [loading, setLoading] = useState(() => !cache.rows)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async (uid, { force = false } = {}) => {
+    if (force) clearAlumniCache()
+    if (cache.uid === uid && cache.rows) { setAlumni(cache.rows); setLoading(false); return }
+    setLoading(true); setError('')
+    try {
+      setAlumni(await fetchAlumni(uid))
     } catch (e) {
       setError(e?.message || 'Could not load the alumni directory.')
     } finally {
@@ -66,39 +105,72 @@ export function useAlumniDirectory() {
   }, [])
 
   useEffect(() => {
+    // Re-render this hook whenever the shared cache changes, so a refresh in
+    // one mounted component reaches the others.
+    const onChange = () => setAlumni(cache.rows || [])
+    subscribers.add(onChange)
     const unsubAuth = auth.onAuthStateChanged((u) => {
-      if (!u) { setAlumni([]); setLoading(false); return }
-      reload()
+      if (!u) { clearAlumniCache(); setAlumni([]); setLoading(false); return }
+      load(u.uid)
     })
-    return () => unsubAuth()
-  }, [reload])
+    return () => { subscribers.delete(onChange); unsubAuth() }
+  }, [load])
 
-  return { alumni, loading, error, progress, reload, setAlumni }
+  const reload = useCallback(
+    () => load(auth.currentUser?.uid || null, { force: true }),
+    [load],
+  )
+
+  return { alumni, loading, error, reload, setAlumni }
 }
 
 // ── Cohorts, their PC assignments, and the PC roster ──────────────────────────
 // All three are small (≤31, ≤31, 29 docs) and shared, so they stream live:
 // one PC assigning a cohort shows up on everyone else's screen.
+// One shared listener per collection path, however many components mount it:
+// a second subscriber joins the existing snapshot instead of opening another,
+// and the last rows stay available so remounting shows data immediately
+// rather than flashing a spinner.
+const liveCache = new Map()   // path -> { rows, subs:Set, unsub, loading }
+
 function useLiveCollection(path, { enabled = true } = {}) {
-  const [items, setItems] = useState([])
-  const [loading, setLoading] = useState(true)
+  const entry = liveCache.get(path)
+  const [items, setItems] = useState(() => entry?.rows || [])
+  const [loading, setLoading] = useState(() => !entry?.rows)
 
   useEffect(() => {
-    if (!enabled) { setItems([]); setLoading(false); return }
-    let unsub = null
-    const unsubAuth = auth.onAuthStateChanged((u) => {
-      if (unsub) { unsub(); unsub = null }
-      if (!u) { setItems([]); setLoading(false); return }
-      unsub = onSnapshot(
-        collection(db, path),
-        (snap) => {
-          setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-          setLoading(false)
-        },
-        () => setLoading(false),
-      )
-    })
-    return () => { unsubAuth(); if (unsub) unsub() }
+    if (!enabled) { setItems([]); setLoading(false); return undefined }
+
+    let e = liveCache.get(path)
+    if (!e) {
+      e = { rows: null, subs: new Set(), unsub: null, loading: true }
+      liveCache.set(path, e)
+    }
+    const onChange = () => { setItems(e.rows || []); setLoading(e.loading) }
+    e.subs.add(onChange)
+    if (e.rows) onChange()
+
+    if (!e.unsub) {
+      e.unsub = auth.onAuthStateChanged((u) => {
+        if (!u) { e.rows = []; e.loading = false; e.subs.forEach((f) => f()); return }
+        e.snap = onSnapshot(
+          collection(db, path),
+          (snap) => {
+            e.rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+            e.loading = false
+            e.subs.forEach((f) => f())
+          },
+          () => { e.loading = false; e.subs.forEach((f) => f()) },
+        )
+      })
+    }
+
+    return () => {
+      e.subs.delete(onChange)
+      // Keep the listener alive while nothing is mounted: these collections
+      // are tiny (<=31 docs) and tearing them down only to re-open on the next
+      // tab switch is what made switching feel slow.
+    }
   }, [path, enabled])
 
   return { items, loading }

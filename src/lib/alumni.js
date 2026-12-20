@@ -602,3 +602,55 @@ export function initialsOf(name) {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
+
+// ── URL state ────────────────────────────────────────────────────────────────
+// Filters live in the query string so a search is a LINK: a PC can send
+// "2016 alumni at Deloitte with a phone number" to a colleague and they open
+// the same view. Only non-default values are written, so a plain directory
+// URL stays clean.
+
+const URL_KEYS = {
+  q: 'query', d: 'domain', co: 'company', pr: 'program', ca: 'campus',
+  ch: 'cohortId', pc: 'pcId', cs: 'callStatus', bf: 'batchFrom', bt: 'batchTo',
+}
+const URL_FLAGS = {
+  hp: 'hasPhone', he: 'hasEmail', hl: 'hasLinkedin', hc: 'hasComments',
+  ho: 'hideOld', hd: 'hideDnc', od: 'onlyDnc',
+}
+
+/** Filters + sort + page -> a query string (no leading '?'). */
+export function filtersToParams(filters = {}, { sort, page, pageSize } = {}) {
+  const p = new URLSearchParams()
+  for (const [short, key] of Object.entries(URL_KEYS)) {
+    const v = filters[key]
+    if (v !== undefined && v !== null && v !== '') p.set(short, String(v))
+  }
+  for (const [short, key] of Object.entries(URL_FLAGS)) {
+    if (filters[key] === true) p.set(short, '1')
+  }
+  if (sort && sort !== SORTS.BATCH_DESC) p.set('s', sort)
+  if (page && page > 1) p.set('p', String(page))
+  if (pageSize && pageSize !== 50) p.set('n', String(pageSize))
+  return p.toString()
+}
+
+/** The inverse. Unknown params are ignored rather than throwing. */
+export function paramsToFilters(search) {
+  const p = new URLSearchParams(search || '')
+  const filters = { ...EMPTY_FILTERS }
+  for (const [short, key] of Object.entries(URL_KEYS)) {
+    if (p.has(short)) filters[key] = p.get(short)
+  }
+  for (const [short, key] of Object.entries(URL_FLAGS)) {
+    if (p.get(short) === '1') filters[key] = true
+  }
+  // The do-not-contact pair are opposites; a hand-edited URL could set both.
+  if (filters.onlyDnc) filters.hideDnc = false
+
+  const sort = Object.values(SORTS).includes(p.get('s')) ? p.get('s') : SORTS.BATCH_DESC
+  const page = Math.max(1, Number(p.get('p')) || 1)
+  const sizes = [25, 50, 100, 200]
+  const n = Number(p.get('n'))
+  const pageSize = sizes.includes(n) ? n : 50
+  return { filters, sort, page, pageSize }
+}

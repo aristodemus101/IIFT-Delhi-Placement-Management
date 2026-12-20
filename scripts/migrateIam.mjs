@@ -7,8 +7,8 @@
 //   3. creates `committee` role docs for roster members who have none
 //      (today they are allow-listed with NO role doc, so what they get on
 //      first login is undefined — this closes that hole)
-//   4. folds config/actionAccess + config/rolePermissions into one
-//      config/accessOverrides { pages, actions, fields }
+//   4. normalises the three access-override docs (pageAccess, actionAccess,
+//      rolePermissions) — the ones usePermissions reads
 //   5. rewrites config/authorizedUsers.roleMap so first login bootstraps the
 //      right role instead of falling through
 //
@@ -254,7 +254,20 @@ async function main() {
     batch.set(db.doc(`roles/${r.uid}`), { groupId: r.groupId, updatedAt: now }, { merge: true })
   }
 
-  batch.set(db.doc('config/accessOverrides'), { ...plan.config, updatedAt: now }, { merge: true })
+  // Write back to the docs usePermissions actually reads (config/pageAccess,
+  // config/actionAccess, config/rolePermissions). An earlier draft wrote a
+  // single config/accessOverrides, which nothing read — a consolidated doc is
+  // only a consolidation if the reader moves too, and moving the reader is a
+  // riskier change than this migration should carry.
+  if (Object.keys(plan.config.pages).length) {
+    batch.set(db.doc('config/pageAccess'), plan.config.pages, { merge: true })
+  }
+  if (Object.keys(plan.config.actions).length) {
+    batch.set(db.doc('config/actionAccess'), plan.config.actions, { merge: true })
+  }
+  if (Object.keys(plan.config.fields).length) {
+    batch.set(db.doc('config/rolePermissions'), plan.config.fields, { merge: true })
+  }
   batch.set(db.doc('config/authorizedUsers'), {
     // `emails` is a plain array, so it keeps REAL dots. Only roleMap keys are escaped.
     emails: [...new Set([

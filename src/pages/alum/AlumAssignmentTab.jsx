@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react'
-import { Users, Wand2, Check, AlertTriangle } from 'lucide-react'
+import { Users, Wand2, Check, AlertTriangle, ChevronDown as CaretDown } from 'lucide-react'
 import { Badge, Btn, Spinner } from '../../components/UI'
-import { Chip, Toast, useToast } from '../../components/AlumUI'
+import { Toast, useToast } from '../../components/AlumUI'
 import { useAuth } from '../../lib/AuthContext'
 import {
   useAlumniDirectory, useAlumCohorts, useAlumPcs, useCohortAssignments,
@@ -276,18 +276,15 @@ export default function AlumAssignmentTab() {
                     {owners.length > 1 ? ` · split ${owners.length} ways` : ''}
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                  {visiblePcs.map((p) => (
-                    <Chip
-                      key={p.id}
-                      active={owners.includes(p.id)}
-                      onClick={() => toggle(c.id, p.id)}
-                      title={`${p.name} · ${p.groupId || ''}`}
-                    >
-                      {p.name.split(' ')[0]}
-                    </Chip>
-                  ))}
-                </div>
+                {/* A menu, not 29 chips. Rendering every PC on every one of
+                    31 rows produced ~900 controls and a wall of names that
+                    buried the one fact each row carries: who owns it. */}
+                <PcPicker
+                  pcs={visiblePcs}
+                  selected={owners}
+                  onToggle={(pcId) => toggle(c.id, pcId)}
+                  myPcId={myPcId}
+                />
               </div>
             )
           })}
@@ -295,6 +292,120 @@ export default function AlumAssignmentTab() {
       </section>
 
       <Toast toast={toast} onUndo={runUndo} onDismiss={dismiss} />
+    </div>
+  )
+}
+
+
+/**
+ * Assign a cohort to one or more PC members.
+ *
+ * Collapsed it states who owns the cohort; opened it is a searchable list of
+ * everyone. This keeps each row one line high, so the 31 cohorts can be
+ * scanned down the page instead of scrolled through.
+ */
+function PcPicker({ pcs, selected, onToggle, myPcId }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const ref = React.useRef(null)
+
+  React.useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
+  const shown = React.useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    return needle ? pcs.filter((p) => p.name.toLowerCase().includes(needle)) : pcs
+  }, [pcs, q])
+
+  const label = selected.length === 0
+    ? 'Unassigned'
+    : selected.length <= 2
+      ? selected.map((id) => pcs.find((p) => p.id === id)?.name.split(' ')[0] || id).join(', ')
+      : `${selected.length} PC members`
+
+  return (
+    <div ref={ref} style={{ position: 'relative', justifySelf: 'start', minWidth: 210 }}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 7, width: '100%',
+          padding: '6px 10px', fontSize: 'var(--text-sm)', fontFamily: 'inherit',
+          fontWeight: selected.length ? 'var(--weight-semibold)' : 'var(--weight-medium)',
+          border: `1px solid ${selected.length ? 'var(--accent)' : 'var(--border)'}`,
+          borderRadius: 'var(--radius)', cursor: 'pointer', textAlign: 'left',
+          background: selected.length ? 'var(--accent-bg)' : 'var(--surface)',
+          color: selected.length ? 'var(--accent-text)' : 'var(--text-3)',
+        }}
+      >
+        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {label}
+        </span>
+        <CaretDown size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+      </button>
+
+      {open ? (
+        <div style={{
+          position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 60, width: 250,
+          background: 'var(--surface)', border: '1px solid var(--border-strong)',
+          borderRadius: 'var(--radius)', boxShadow: '0 8px 24px rgba(0,0,0,.14)', overflow: 'hidden',
+        }}>
+          <div style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Find a PC member…"
+              aria-label="Find a PC member"
+              style={{
+                width: '100%', padding: '6px 8px', fontSize: 'var(--text-sm)',
+                fontFamily: 'inherit', border: '1px solid var(--border)', borderRadius: 4,
+                background: 'var(--bg)', color: 'var(--text)', outline: 'none',
+              }}
+            />
+          </div>
+          <div role="listbox" style={{ maxHeight: 260, overflowY: 'auto' }}>
+            {shown.map((p) => {
+              const on = selected.includes(p.id)
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="option"
+                  aria-selected={on}
+                  onClick={() => onToggle(p.id)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+                    padding: '7px 10px', border: 'none', cursor: 'pointer', textAlign: 'left',
+                    fontSize: 'var(--text-sm)', fontFamily: 'inherit',
+                    background: on ? 'var(--accent-bg)' : 'transparent',
+                    color: 'var(--text)',
+                  }}
+                >
+                  <span style={{ width: 13, flexShrink: 0, color: 'var(--accent)' }}>
+                    {on ? <Check size={13} aria-hidden="true" /> : null}
+                  </span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {p.name}{p.id === myPcId ? ' (me)' : ''}
+                  </span>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)' }}>{p.groupId}</span>
+                </button>
+              )
+            })}
+            {shown.length === 0 ? (
+              <p style={{ margin: 0, padding: '14px 10px', textAlign: 'center', fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>
+                No match
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

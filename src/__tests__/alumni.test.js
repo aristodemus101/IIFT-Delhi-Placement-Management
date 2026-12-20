@@ -630,3 +630,79 @@ describe('sort keys — the 28x keystroke optimisation', () => {
     expect(sortAlumni(rows, SORTS.COMPANY_ASC).map((r) => r.name)).toEqual(['B', 'A'])
   })
 })
+
+// ── Shareable URLs ───────────────────────────────────────────────────────────
+import { filtersToParams, paramsToFilters } from '../lib/alumni'
+
+describe('URL state — a search is a link', () => {
+  it('writes nothing for a default view, so a plain URL stays clean', () => {
+    expect(filtersToParams(EMPTY_FILTERS, { sort: SORTS.BATCH_DESC, page: 1, pageSize: 50 }))
+      .toBe('')
+  })
+
+  it('round-trips a realistic filtered search', () => {
+    const filters = {
+      ...EMPTY_FILTERS,
+      query: 'rohit deloitte', domain: 'Consulting', company: 'Deloitte India',
+      batchFrom: '2010', batchTo: '2020', hasPhone: true, hideOld: true,
+    }
+    const qs = filtersToParams(filters, { sort: SORTS.NAME_ASC, page: 3, pageSize: 100 })
+    const back = paramsToFilters(qs)
+    expect(back.filters.query).toBe('rohit deloitte')
+    expect(back.filters.domain).toBe('Consulting')
+    expect(back.filters.company).toBe('Deloitte India')
+    expect(back.filters.batchFrom).toBe('2010')
+    expect(back.filters.hasPhone).toBe(true)
+    expect(back.filters.hideOld).toBe(true)
+    expect(back.filters.hasEmail).toBe(false)
+    expect(back.sort).toBe(SORTS.NAME_ASC)
+    expect(back.page).toBe(3)
+    expect(back.pageSize).toBe(100)
+  })
+
+  it('encodes values that would otherwise break the query string', () => {
+    const qs = filtersToParams({ ...EMPTY_FILTERS, company: 'A&B / C=D' })
+    expect(paramsToFilters(qs).filters.company).toBe('A&B / C=D')
+  })
+
+  it('falls back to defaults for an empty or junk URL', () => {
+    for (const s of ['', '?', 'nonsense=1']) {
+      const out = paramsToFilters(s)
+      expect(out.sort).toBe(SORTS.BATCH_DESC)
+      expect(out.page).toBe(1)
+      expect(out.pageSize).toBe(50)
+      expect(out.filters.query).toBe('')
+    }
+  })
+
+  it('rejects a hand-edited page size that is not offered', () => {
+    expect(paramsToFilters('n=9999').pageSize).toBe(50)
+    expect(paramsToFilters('n=200').pageSize).toBe(200)
+  })
+
+  it('rejects an unknown sort instead of breaking the list', () => {
+    expect(paramsToFilters('s=chaos').sort).toBe(SORTS.BATCH_DESC)
+  })
+
+  it('never lets a URL request both hide and only do-not-contact', () => {
+    const out = paramsToFilters('hd=1&od=1')
+    expect(out.filters.onlyDnc).toBe(true)
+    expect(out.filters.hideDnc).toBe(false)
+  })
+
+  it('clamps a negative or zero page', () => {
+    expect(paramsToFilters('p=-5').page).toBe(1)
+    expect(paramsToFilters('p=0').page).toBe(1)
+  })
+
+  it('produces a URL that actually filters the same way', () => {
+    const data = [
+      mk({ id: '1', domain: 'Tech', hasPhone: true, searchText: 'alpha tech' }),
+      mk({ id: '2', domain: 'Consulting', searchText: 'beta consulting' }),
+    ]
+    const filters = { ...EMPTY_FILTERS, domain: 'Tech', hasPhone: true }
+    const shared = paramsToFilters(filtersToParams(filters)).filters
+    expect(filterAlumni(data, shared).map((a) => a.id))
+      .toEqual(filterAlumni(data, filters).map((a) => a.id))
+  })
+})

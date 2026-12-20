@@ -16,6 +16,7 @@ import { CONFIGURABLE_FIELDS, CONFIGURABLE_PAGES, CONFIGURABLE_ACTIONS, CONFIGUR
 import { ALL_ROLES as ROLES, ROLE_LABELS, PC_OFFICER_ROLES } from '../lib/iam'
 import { usePcGroups } from '../lib/usePcGroups'
 import TeamAccessSection from './admin/TeamAccessSection'
+import PageAccessSection from './admin/PageAccessSection'
 import { usePermissions } from '../lib/usePermissions'
 import {
   ShieldCheck, User, AlertTriangle, Sheet, RefreshCw, ExternalLink, CheckCircle,
@@ -497,6 +498,28 @@ export default function AdminPage() {
           </div>
         )}
 
+        <div style={{ marginTop: 32 }}>
+          <PageAccessSection
+            pagePerms={pagePerms}
+            actionPerms={actionPerms}
+            onChangePages={(key, roles) => setPagePerms((prev) => {
+              const next = { ...prev }
+              if (roles === undefined) delete next[key]; else next[key] = roles
+              return next
+            })}
+            onChangeActions={(key, roles) => setActionPerms((prev) => {
+              const next = { ...prev }
+              if (roles === undefined) delete next[key]; else next[key] = roles
+              return next
+            })}
+            onSave={saveAccessPerms}
+            dirty={accessPermsDirty}
+            busy={accessBusy}
+            message={accessMsg}
+          />
+        </div>
+
+
         {/* ── Advanced: role-wide overrides ──────────────────────────────
             Field visibility and page/action access are role-wide switches that
             are rarely touched. They used to sit open beside the member list,
@@ -509,11 +532,11 @@ export default function AdminPage() {
             cursor: 'pointer', fontSize: 15, fontWeight: 600, color: 'var(--text)',
             padding: '8px 0',
           }}>
-            Advanced — role-wide overrides
+            Advanced — field visibility
           </summary>
           <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--text-3)', maxWidth: 560, lineHeight: 1.55 }}>
-            These change what a whole role can see or do, on top of its built-in
-            access. Most teams never need them.
+            Hide individual fields, such as CTC, from a role. Most teams never
+            need this.
           </p>
           {/* ── Field Visibility ───────────────────────────────────────────── */}
           {isMasterAdmin && (
@@ -571,101 +594,6 @@ export default function AdminPage() {
             </div>
           )}
 
-          {/* ── Page & Action Access ──────────────────────────────────────── */}
-          {isMasterAdmin && (() => {
-            const permTh = { textAlign: 'left', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)' }
-            return (
-            <div style={{ marginTop: 32 }}>
-              <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Page & Action Access</h2>
-              <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
-                Control which roles can access pages and perform actions. <strong>Admin always has full access</strong> and cannot be removed. Changes take effect immediately for all active sessions.
-              </p>
-
-              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-                {/* Page access table */}
-                <div style={{ flex: 1, minWidth: 320 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Pages</div>
-                  <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                      <thead>
-                        <tr style={{ background: 'var(--surface2)' }}>
-                          <th style={permTh}>Page</th>
-                          {CONFIGURABLE_ROLES.map(r => (
-                            <th key={r} style={{ ...permTh, textAlign: 'center', minWidth: 80 }}>{ROLE_LABELS[r]}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {CONFIGURABLE_PAGES.map((page, i) => {
-                          const current = pagePerms[page] ?? PAGE_ACCESS[page] ?? ['admin']
-                          return (
-                            <tr key={page} style={{ borderBottom: i < CONFIGURABLE_PAGES.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
-                              <td style={{ padding: '9px 14px', fontWeight: 500, fontSize: 13 }}>{PAGE_LABELS[page] || page}</td>
-                              {CONFIGURABLE_ROLES.map(r => (
-                                <td key={r} style={{ textAlign: 'center', padding: '9px 14px' }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={current.includes(r)}
-                                    onChange={() => toggleAccessRole(pagePerms, setPagePerms, page, r, PAGE_ACCESS)}
-                                    style={{ width: 15, height: 15, accentColor: 'var(--accent)', cursor: 'pointer' }}
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Action access table */}
-                <div style={{ flex: 1, minWidth: 320 }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Actions</div>
-                  <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                      <thead>
-                        <tr style={{ background: 'var(--surface2)' }}>
-                          <th style={permTh}>Action</th>
-                          {CONFIGURABLE_ROLES.map(r => (
-                            <th key={r} style={{ ...permTh, textAlign: 'center', minWidth: 80 }}>{ROLE_LABELS[r]}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {CONFIGURABLE_ACTIONS.map((action, i) => {
-                          const current = actionPerms[action] ?? ACTION_ACCESS[action] ?? ['admin']
-                          return (
-                            <tr key={action} style={{ borderBottom: i < CONFIGURABLE_ACTIONS.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
-                              <td style={{ padding: '9px 14px', fontWeight: 500, fontSize: 13 }}>{ACTION_LABELS[action] || action}</td>
-                              {CONFIGURABLE_ROLES.map(r => (
-                                <td key={r} style={{ textAlign: 'center', padding: '9px 14px' }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={current.includes(r)}
-                                    onChange={() => toggleAccessRole(actionPerms, setActionPerms, action, r, ACTION_ACCESS)}
-                                    style={{ width: 15, height: 15, accentColor: 'var(--accent)', cursor: 'pointer' }}
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
-                <Btn variant="primary" onClick={saveAccessPerms} disabled={accessBusy || !accessPermsDirty}>
-                  <CheckCircle size={13} /> {accessBusy ? 'Saving…' : 'Save Access Rules'}
-                </Btn>
-                {accessMsg && <span style={{ fontSize: 13, color: accessMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)' }}>{accessMsg}</span>}
-              </div>
-            </div>
-            )
-          })()}
         </details>
         )}
 
