@@ -63,6 +63,15 @@ jobs:
           target: production
           channelId: live
 
+      - name: Deploy to Firebase (Production default site)
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MANAGEMENT_6133F }}
+          projectId: placement-management-6133f
+          target: production-default
+          channelId: live
+
       - name: Generate changelog
         id: changelog
         run: |

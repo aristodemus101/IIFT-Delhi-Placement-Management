@@ -14,8 +14,10 @@
     "placement-management-6133f": {
       "hosting": {
         "production": [
-          "placement-management-6133f",
           "iiftd-pc"
+        ],
+        "production-default": [
+          "placement-management-6133f"
         ]
       }
     }
