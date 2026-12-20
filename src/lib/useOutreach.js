@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import {
   collection, query, orderBy, where, onSnapshot, doc,
-  writeBatch, serverTimestamp,
+  writeBatch, serverTimestamp, updateDoc,
 } from 'firebase/firestore'
 import { db, auth, callEnrichContacts, callSearchPeople } from './firebase'
 import { useLiveCollection } from './firestoreCache'
@@ -141,4 +141,23 @@ export async function setPrimarySpoc(contact, makePrimary, allContacts = []) {
     spocMarkedAt: now,
   })
   await batch.commit()
+}
+
+/**
+ * Mark (or clear) a contact as important.
+ *
+ * Independent of the primary SPOC: a company has exactly ONE SPOC, but any
+ * number of people can be important, and someone can be important without
+ * being their company's SPOC — a decision-maker at a firm whose SPOC is
+ * someone else, an alum who reliably answers.
+ *
+ * No clearing of anyone else, because there is nothing to keep unique.
+ */
+export async function setContactImportant(contact, important) {
+  const uid = auth.currentUser?.uid || null
+  await updateDoc(doc(db, 'outreachContacts', contact.id), {
+    isImportant: !!important,
+    importantMarkedBy: uid,
+    importantMarkedAt: serverTimestamp(),
+  })
 }

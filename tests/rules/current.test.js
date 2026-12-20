@@ -732,3 +732,57 @@ describe('marking a primary SPOC cannot rewrite contact details', () => {
     await assertSucceeds(as('spoc_cm5').doc('outreachContacts/c2').set(CONTACT))
   })
 })
+
+// ── Important flag ──────────────────────────────────────────────────────────
+// Independent of primary SPOC: a company has exactly one SPOC, but any number
+// of people can be important, and someone can be important WITHOUT being
+// their company's SPOC.
+describe('marking a contact important cannot rewrite contact details', () => {
+  const CONTACT = {
+    name: 'A Person', company: 'Acme', email: 'a@acme.com',
+    phone: '9876543210', isPrimarySpoc: false, isImportant: false,
+  }
+
+  it('lets a committee member mark and unmark important', async () => {
+    await seedDoc(env, 'outreachContacts/i1', CONTACT)
+    await seedRole(env, 'imp_cm', 'committee')
+    await assertSucceeds(as('imp_cm').doc('outreachContacts/i1').update({
+      isImportant: true, importantMarkedBy: 'imp_cm', importantMarkedAt: new Date(),
+    }))
+    await assertSucceeds(as('imp_cm').doc('outreachContacts/i1').update({
+      isImportant: false, importantMarkedBy: 'imp_cm', importantMarkedAt: new Date(),
+    }))
+  })
+
+  it('REFUSES a phone change smuggled in with the important flag', async () => {
+    await seedDoc(env, 'outreachContacts/i1', CONTACT)
+    await seedRole(env, 'imp_cm2', 'committee')
+    await assertFails(as('imp_cm2').doc('outreachContacts/i1').update({
+      isImportant: true, phone: '0000000000',
+    }))
+  })
+
+  it('refuses it from a role outside the committee', async () => {
+    await seedDoc(env, 'outreachContacts/i1', CONTACT)
+    await seedRole(env, 'imp_tpo', 'tpo')
+    await assertFails(as('imp_tpo').doc('outreachContacts/i1').update({
+      isImportant: true, importantMarkedBy: 'imp_tpo',
+    }))
+  })
+
+  it('allows both flags to move together, and nothing else', async () => {
+    // Promoting someone to SPOC while also marking them important is one
+    // reasonable action; it still must not touch contact details.
+    await seedDoc(env, 'outreachContacts/i1', CONTACT)
+    await seedRole(env, 'imp_cm3', 'committee')
+    await assertSucceeds(as('imp_cm3').doc('outreachContacts/i1').update({
+      isPrimarySpoc: true, isImportant: true, spocMarkedBy: 'imp_cm3',
+    }))
+  })
+
+  it('the two flags are independent — important without being SPOC', async () => {
+    await seedDoc(env, 'outreachContacts/i1', { ...CONTACT, isPrimarySpoc: false })
+    await seedRole(env, 'imp_cm4', 'committee')
+    await assertSucceeds(as('imp_cm4').doc('outreachContacts/i1').update({ isImportant: true }))
+  })
+})

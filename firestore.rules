@@ -88,13 +88,24 @@ service cloud.firestore {
 
     // A SPOC mark touches only these three fields. Anything else in the same
     // write means it is not a SPOC mark.
-    function touchesSpoc() {
+    // Two independent marks on a contact: exactly one primary SPOC per
+    // company, and any number of "important" people. Both are annotations,
+    // so a write that touches either may touch NOTHING else — otherwise a
+    // harmless-looking star could launder a phone-number change.
+    function touchesMarks() {
       return request.resource.data.diff(resource.data).affectedKeys()
-               .hasAny(['isPrimarySpoc', 'spocMarkedBy', 'spocMarkedAt']);
+               .hasAny([
+                 'isPrimarySpoc', 'spocMarkedBy', 'spocMarkedAt',
+                 'isImportant', 'importantMarkedBy', 'importantMarkedAt',
+               ]);
     }
-    function onlySpocFieldsChanged() {
+    function onlyMarkFieldsChanged() {
       return request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['isPrimarySpoc', 'spocMarkedBy', 'spocMarkedAt', 'updatedAt']);
+               .hasOnly([
+                 'isPrimarySpoc', 'spocMarkedBy', 'spocMarkedAt',
+                 'isImportant', 'importantMarkedBy', 'importantMarkedAt',
+                 'updatedAt',
+               ]);
     }
 
     // Fields a PC member may touch without holding alum.write: the
@@ -265,7 +276,7 @@ service cloud.firestore {
       // contact-detail change through a harmless-looking button, so the two
       // are kept apart: touch the flag, and the flag is all you may touch.
       allow update: if hasRole()
-        && (!touchesSpoc() || onlySpocFieldsChanged());
+        && (!touchesMarks() || onlyMarkFieldsChanged());
       allow delete: if isAdmin();
     }
 

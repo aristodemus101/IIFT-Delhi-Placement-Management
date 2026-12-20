@@ -28,9 +28,23 @@ jobs:
       - name: Generate version tag
         id: version
         run: |
-          COUNT=$(git tag --list 'v*' | wc -l | tr -d ' ')
-          PATCH=$((COUNT + 1))
-          echo "tag=v1.0.${PATCH}" >> $GITHUB_OUTPUT
+          # Bump the PATCH of the highest existing version, instead of the old
+          # logic which hardcoded "v1.0." and counted tags. That could never
+          # reach 1.1 however many minor releases were tagged by hand — and a
+          # manual v1.1.0 actually inflated the count, so the pipeline kept
+          # publishing v1.0.N on top of it and marking those "Latest".
+          #
+          # A deliberate minor/major bump is still a hand-made tag (see
+          # CLAUDE.md); this just continues from wherever that left off.
+          LATEST=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' \
+            | sed 's/^v//' \
+            | sort -t. -k1,1n -k2,2n -k3,3n \
+            | tail -1)
+          LATEST=${LATEST:-1.0.0}
+          MAJOR=$(echo "$LATEST" | cut -d. -f1)
+          MINOR=$(echo "$LATEST" | cut -d. -f2)
+          PATCH=$(echo "$LATEST" | cut -d. -f3)
+          echo "tag=v${MAJOR}.${MINOR}.$((PATCH + 1))" >> $GITHUB_OUTPUT
           echo "date=$(date -u +%Y-%m-%d)" >> $GITHUB_OUTPUT
 
       - name: Build

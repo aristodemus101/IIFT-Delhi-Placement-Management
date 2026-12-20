@@ -4,9 +4,9 @@ import { usePermissions } from '../lib/usePermissions'
 import { useAuth } from '../lib/AuthContext'
 import {
   useOutreachContacts, useApolloUsage, enrichContacts, searchPeople,
-  todayKeyIST, setPrimarySpoc,
+  todayKeyIST, setPrimarySpoc, setContactImportant,
 } from '../lib/useOutreach'
-import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users, Star } from 'lucide-react'
+import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users, Star, Bookmark } from 'lucide-react'
 import { exportToExcel } from '../lib/csv'
 import { groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow } from '../lib/outreachStats'
 
@@ -39,6 +39,7 @@ export default function OutreachPage() {
   const [copiedId, setCopiedId] = useState(null)
   const [search, setSearch] = useState('')
   const [spocOnly, setSpocOnly] = useState(false)
+  const [importantOnly, setImportantOnly] = useState(false)
   const [view, setView] = useState('contacts') // 'contacts' | 'company'
   const [expandedCompany, setExpandedCompany] = useState(null)
   const [showExtractorTally, setShowExtractorTally] = useState(false)
@@ -78,18 +79,30 @@ export default function OutreachPage() {
     const q = search.trim().toLowerCase()
     // The SPOC tab IS the filter — showing an unfiltered list under a tab
     // called "Primary SPOCs" would be a lie.
-    const base = (spocOnly || view === 'spoc')
+    let base = (spocOnly || view === 'spoc')
       ? contacts.filter(c => c.isPrimarySpoc)
       : contacts
+    // Independent of the SPOC filter: combining them answers "who are the
+    // important people among this company's SPOCs?", which is a real question.
+    if (importantOnly) base = base.filter(c => c.isImportant)
     if (!q) return base
     return base.filter(c =>
       (c.name || '').toLowerCase().includes(q) ||
       (c.company || '').toLowerCase().includes(q) ||
       (c.email || '').toLowerCase().includes(q)
     )
-  }, [contacts, search, spocOnly, view])
+  }, [contacts, search, spocOnly, importantOnly, view])
 
   const spocCount = useMemo(() => contacts.filter(c => c.isPrimarySpoc).length, [contacts])
+  const importantCount = useMemo(() => contacts.filter(c => c.isImportant).length, [contacts])
+
+  const markImportant = useCallback(async (contact, important) => {
+    try {
+      await setContactImportant(contact, important)
+    } catch (e) {
+      setError(e?.message || 'Could not update this contact.')
+    }
+  }, [])
 
   const markSpoc = useCallback(async (contact, makePrimary) => {
     try {
@@ -443,6 +456,26 @@ export default function OutreachPage() {
                 Primary SPOCs only
               </button>
             ) : null}
+            {importantCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setImportantOnly(v => !v)}
+                aria-pressed={importantOnly}
+                title="Show only contacts marked important"
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  padding: '6px 11px', fontSize: 12.5, fontFamily: 'var(--font-sans)',
+                  fontWeight: importantOnly ? 700 : 500, whiteSpace: 'nowrap',
+                  border: `1px solid ${importantOnly ? 'var(--accent)' : 'var(--border)'}`,
+                  borderRadius: 999, cursor: 'pointer',
+                  background: importantOnly ? 'var(--accent-bg)' : 'var(--surface)',
+                  color: importantOnly ? 'var(--accent-text)' : 'var(--text-2)',
+                }}
+              >
+                <Bookmark size={12} fill={importantOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+                Important · {importantCount}
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -503,6 +536,7 @@ export default function OutreachPage() {
                   copiedKey={copiedId}
                   onCopy={copyText}
                   onMarkSpoc={markSpoc}
+                  onMarkImportant={markImportant}
                   canMark={canEnrich}
                 />
               ))}
@@ -562,6 +596,7 @@ export default function OutreachPage() {
                   copiedKey={copiedId}
                   onCopy={copyText}
                   onMarkSpoc={markSpoc}
+                  onMarkImportant={markImportant}
                   canMark={canEnrich}
                 />
                         ))}
@@ -618,7 +653,7 @@ function buildContactText(c) {
   return lines.join('\n')
 }
 
-function ContactCard({ c, copiedKey, onCopy, onMarkSpoc, canMark }) {
+function ContactCard({ c, copiedKey, onCopy, onMarkSpoc, onMarkImportant, canMark }) {
   const initials = (c.name || '?').split(/\s+/).map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()
   const confColor = CONFIDENCE_COLOR[c.matchConfidence] || 'gray'
   const allKey = `all:${c.id}`
@@ -664,6 +699,26 @@ function ContactCard({ c, copiedKey, onCopy, onMarkSpoc, canMark }) {
             ) : c.isPrimarySpoc ? (
               <Star size={13} fill="currentColor" aria-hidden="true"
                 style={{ color: 'var(--amber-text)', flexShrink: 0 }} />
+            ) : null}
+
+            {canMark ? (
+              <button
+                type="button"
+                onClick={() => onMarkImportant(c, !c.isImportant)}
+                aria-pressed={!!c.isImportant}
+                title={c.isImportant ? 'Remove from important contacts' : 'Mark as an important contact'}
+                aria-label={c.isImportant ? 'Remove from important' : 'Mark as important'}
+                style={{
+                  display: 'flex', padding: 2, border: 'none', background: 'transparent',
+                  cursor: 'pointer', flexShrink: 0,
+                  color: c.isImportant ? 'var(--accent)' : 'var(--text-3)',
+                }}
+              >
+                <Bookmark size={13} fill={c.isImportant ? 'currentColor' : 'none'} aria-hidden="true" />
+              </button>
+            ) : c.isImportant ? (
+              <Bookmark size={12} fill="currentColor" aria-hidden="true"
+                style={{ color: 'var(--accent)', flexShrink: 0 }} />
             ) : null}
           </div>
           {c.title && (
