@@ -257,16 +257,23 @@ export function PendingChangesProvider({ children }) {
 
     if (!rows.length) throw new Error('Import file is empty or could not be parsed')
 
+    // REPLACE IS INSERT-THEN-DELETE, never delete-then-insert.
+    //
+    // This used to commit the deletes first, in their own batches, and only
+    // then write the replacements. A failure in any later batch — a dropped
+    // connection, a rules error, a closed tab — left the cohort DELETED and
+    // the import unfinished, with nothing to restore from.
+    //
+    // Now the new rows go in first. The old ones are removed only once every
+    // insert has committed, so the worst case is a cohort that briefly holds
+    // both old and new records, which is visible and repairable. Losing the
+    // cohort is not.
+    let idsToRemove = []
     if (change.replaceExisting && cohortId) {
       const allStudents = await getDocs(collection(db, 'students'))
-      const ids = allStudents.docs
+      idsToRemove = allStudents.docs
         .filter(d => d.data()?.cohort === cohortId)
         .map(d => d.id)
-      for (let i = 0; i < ids.length; i += 400) {
-        const batch = writeBatch(db)
-        ids.slice(i, i + 400).forEach(id => batch.delete(doc(db, 'students', id)))
-        await batch.commit()
-      }
     }
 
     const includeSipData = !!change.includeSipData
@@ -302,6 +309,16 @@ export function PendingChangesProvider({ children }) {
         })
       })
       await batch.commit()
+    }
+
+    // Every replacement row is committed — only now is it safe to remove the
+    // records they replace.
+    if (idsToRemove.length) {
+      for (let i = 0; i < idsToRemove.length; i += 400) {
+        const batch = writeBatch(db)
+        idsToRemove.slice(i, i + 400).forEach(id => batch.delete(doc(db, 'students', id)))
+        await batch.commit()
+      }
     }
 
     if (Array.isArray(headers) && headers.length) {

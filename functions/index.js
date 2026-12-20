@@ -217,12 +217,21 @@ async function assertEnrichRole(auth) {
   if (!role) throw new HttpsError('permission-denied', 'No role assigned')
   if (role === 'admin') return // admin is always allowed
 
-  let allowed = ENRICH_DEFAULT_ROLES
+  // FAIL CLOSED. This used to swallow a read failure and fall back to the
+  // defaults, which silently re-granted access to a role an admin had
+  // explicitly revoked in config — and this call spends real money. If the
+  // override cannot be read, the permission is unknown, and unknown is not
+  // permission.
+  let allowed
   try {
     const cfg = await db.doc('config/actionAccess').get()
     const override = cfg.exists ? cfg.data()?.enrichContacts : null
-    if (Array.isArray(override)) allowed = override
-  } catch (_) { /* fall back to defaults on config read failure */ }
+    allowed = Array.isArray(override) ? override : ENRICH_DEFAULT_ROLES
+  } catch (err) {
+    console.error('actionAccess read failed; refusing to enrich', err)
+    throw new HttpsError('unavailable',
+      'Could not verify your permission to enrich contacts. Try again shortly.')
+  }
 
   if (!allowed.includes(role)) {
     throw new HttpsError('permission-denied', 'You do not have permission to enrich contacts.')
@@ -330,17 +339,37 @@ exports.enrichContacts = onCall(
     //    resolves it moves from "requested" to "delivered", so we don't want to
     //    double-count. We take the max of (requested, delivered) per day as the
     //    conservative "committed" figure.
+    //    RESERVED IN A TRANSACTION, up front. Previously this read the
+    //    counters with a plain get() and only incremented them AFTER the
+    //    Apollo calls, so two concurrent requests both saw the same figure,
+    //    both passed, and the account could overspend its daily budget. The
+    //    reservation is now written inside the same transaction that reads
+    //    it, so the second caller sees the first one's claim.
+    //
+    //    Reserving before the work means a crashed call leaves the budget
+    //    slightly over-reserved for the rest of the day — the safe direction
+    //    when the alternative is spending money that was never checked.
     let allowedPhone = 0
+    const dayKey = todayKeyIST()
     if (wantPhone) {
-      const dayKey = todayKeyIST()
-      const usageSnap = await db.doc(USAGE_DOC).get()
-      const u = usageSnap.exists ? usageSnap.data() : {}
-      const delivered = u?.phoneByDay?.[dayKey] || 0
-      const requested = u?.phoneRequestedByDay?.[dayKey] || 0
-      const committed = Math.max(delivered, requested)
-      const budget = limits.checkDailyPhoneBudget(committed, toEnrich.length, limits.DEFAULT_DAILY_PHONE_BUDGET)
-      if (!budget.ok && budget.allowedPhone === 0) throw new HttpsError('resource-exhausted', budget.error)
-      allowedPhone = budget.allowedPhone
+      allowedPhone = await db.runTransaction(async (tx) => {
+        const usageSnap = await tx.get(db.doc(USAGE_DOC))
+        const u = usageSnap.exists ? usageSnap.data() : {}
+        const delivered = u?.phoneByDay?.[dayKey] || 0
+        const requested = u?.phoneRequestedByDay?.[dayKey] || 0
+        const committed = Math.max(delivered, requested)
+        const budget = limits.checkDailyPhoneBudget(
+          committed, toEnrich.length, limits.DEFAULT_DAILY_PHONE_BUDGET,
+        )
+        if (!budget.ok && budget.allowedPhone === 0) {
+          throw new HttpsError('resource-exhausted', budget.error)
+        }
+        // Claim the slots now, so a concurrent caller cannot claim them too.
+        tx.set(db.doc(USAGE_DOC), {
+          phoneRequestedByDay: { [dayKey]: requested + budget.allowedPhone },
+        }, { merge: true })
+        return budget.allowedPhone
+      })
     }
 
     const apiKey = APOLLO_API_KEY.value()
@@ -430,10 +459,12 @@ exports.enrichContacts = onCall(
 
     // 5. Update usage counters (email = 1 credit each enriched; phone credits
     //    counted on delivery via the webhook, not here).
-    const dayKey = todayKeyIST()
+    // Phone slots were RESERVED in the transaction above, so only the unused
+    // ones are returned here — incrementing again would double-count them.
+    const unusedPhone = Math.max(0, allowedPhone - phoneRequested)
     await bumpUsage(db, {
       emailCreditsLifetime: enriched,
-      [`phoneRequestedByDay.${dayKey}`]: phoneRequested,
+      ...(unusedPhone ? { [`phoneRequestedByDay.${dayKey}`]: -unusedPhone } : {}),
     })
 
     await db.collection('auditLog').add({
