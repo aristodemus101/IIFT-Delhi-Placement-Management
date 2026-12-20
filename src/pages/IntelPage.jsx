@@ -3,12 +3,13 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/AuthContext'
 import { usePermissions } from '../lib/usePermissions'
 import { useStudentsContext } from '../lib/StudentsContext'
+import { freshnessLabel } from '../lib/firestoreCache'
 import { useIntel, filterIntelRecords, aggregateByCompany } from '../lib/useIntel'
 import { softDeleteIntel } from '../lib/intel'
 import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI'
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
-  AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X,
+  AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw,
 } from 'lucide-react'
 import IntelTable, { sectorColor } from './intel/IntelTable'
 import CompanyLogo from './intel/CompanyLogo'
@@ -108,7 +109,10 @@ export default function IntelPage() {
   const canDelete = canDo('deleteIntel')
 
   const { students } = useStudentsContext()
-  const { records, loading, error, colleges, years, sectors, programs, cycles } = useIntel({ students })
+  const {
+    records, loading, error, colleges, years, sectors, programs, cycles,
+    refresh, fetchedAt, stale,
+  } = useIntel({ students })
 
   // ── URL-synced filter state ──────────────────────────────────────────────────
   const [searchParams, setSearchParams] = useSearchParams()
@@ -230,7 +234,19 @@ export default function IntelPage() {
         title="Intel"
         subtitle={loading ? 'Loading…' : `${records.length.toLocaleString()} records across ${colleges.length} colleges`}
         actions={
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            {/* Cached, not live — so say when it loaded and offer a pull. */}
+            {fetchedAt ? (
+              <span style={{
+                fontSize: 'var(--text-xs)',
+                color: stale ? 'var(--amber-text)' : 'var(--text-3)',
+              }}>
+                Updated {freshnessLabel(fetchedAt)}
+              </span>
+            ) : null}
+            <Btn size="sm" variant="ghost" onClick={refresh} disabled={loading} title="Reload intel records">
+              <RotateCw size={13} /> Refresh
+            </Btn>
             {canWrite && (
               <Btn size="sm" variant="ghost" onClick={() => setEditRecord({})}>
                 <Plus size={13} /> Add Record

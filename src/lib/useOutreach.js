@@ -1,28 +1,21 @@
 import { useState, useEffect } from 'react'
 import { collection, query, orderBy, where, onSnapshot, doc } from 'firebase/firestore'
 import { db, auth, callEnrichContacts, callSearchPeople } from './firebase'
+import { useLiveCollection } from './firestoreCache'
 
 // Live feed of enriched outreach contacts. Phone fields update in place when
 // the Apollo webhook resolves them (phoneStatus: pending → done/none).
+// SHARED live listener (firestoreCache.js). Outreach genuinely is live —
+// Apollo delivers phone numbers minutes later via the webhook, so a row
+// changes under you. What it must NOT do is rebuild that subscription on
+// every tab switch: 9,035 contact documents were being re-read each time.
+// One listener, held for the session.
+const CONTACTS_SORT = (a, b) =>
+  (b.enrichedAt?.toMillis?.() || 0) - (a.enrichedAt?.toMillis?.() || 0)
+
 export function useOutreachContacts() {
-  const [contacts, setContacts] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let unsub = null
-    const unsubAuth = auth.onAuthStateChanged(u => {
-      if (unsub) { unsub(); unsub = null }
-      if (!u) { setContacts([]); setLoading(false); return }
-      const q = query(collection(db, 'outreachContacts'), orderBy('enrichedAt', 'desc'))
-      unsub = onSnapshot(q, snap => {
-        setContacts(snap.docs.map(d => ({ id: d.id, ...d.data() })))
-        setLoading(false)
-      }, () => setLoading(false))
-    })
-    return () => { unsubAuth(); if (unsub) unsub() }
-  }, [])
-
-  return { contacts, loading }
+  const { rows, loading } = useLiveCollection('outreachContacts', { sort: CONTACTS_SORT })
+  return { contacts: rows, loading }
 }
 
 // Live Apollo usage counters for the tracker UI.

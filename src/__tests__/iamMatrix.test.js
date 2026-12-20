@@ -195,3 +195,61 @@ describe('invariants that must never silently change', () => {
     }
   })
 })
+
+// ── Titles: membership + office ──────────────────────────────────────────────
+import { TITLES, ALL_TITLES, TITLE_LABELS, effectiveRole, displayRole } from '../lib/iam.js'
+
+describe('a title is an office held by a committee member', () => {
+  it('gives a titled committee member exactly the officer scope set', () => {
+    for (const title of ALL_TITLES) {
+      expect([...scopesFor({ role: CM, title })].sort())
+        .toEqual([...scopesFor({ role: title })].sort())
+    }
+  })
+
+  it('is a strict superset of a plain committee member', () => {
+    const plain = scopesFor({ role: CM })
+    const titled = scopesFor({ role: CM, title: TITLES.CONVENER })
+    for (const s of plain) expect(titled).toContain(s)
+    expect(titled.length).toBeGreaterThan(plain.length)
+  })
+
+  it('never grants student deletion or financial figures', () => {
+    for (const title of ALL_TITLES) {
+      expect(hasScope({ role: CM, title }, 'students.delete')).toBe(false)
+      expect(hasScope({ role: CM, title }, 'financials.read')).toBe(false)
+    }
+  })
+
+  it('ignores a title on a role that cannot hold one', () => {
+    // A TPO is outside the committee: a stray title must not promote them.
+    expect(scopesFor({ role: TP, title: TITLES.CONVENER }))
+      .toEqual(scopesFor({ role: TP }))
+    expect(effectiveRole({ role: TP, title: TITLES.CONVENER })).toBe(TP)
+  })
+
+  it('ignores an unknown title', () => {
+    expect(scopesFor({ role: CM, title: 'president' })).toEqual(scopesFor({ role: CM }))
+  })
+
+  it('still returns nothing for a suspended titled member', () => {
+    expect(scopesFor({ role: CM, title: TITLES.CONVENER, active: false })).toEqual([])
+  })
+
+  it('describes a person by their office when they hold one', () => {
+    expect(displayRole({ role: CM, title: TITLES.TREASURER })).toBe('Treasurer')
+    expect(displayRole({ role: CM })).toBe('Committee Member')
+    expect(displayRole({ role: TP })).toBe('TPO')
+  })
+
+  it('labels every title', () => {
+    for (const t of ALL_TITLES) expect(TITLE_LABELS[t]).toBeTruthy()
+  })
+
+  it('keeps the legacy officer roles working unchanged', () => {
+    // 34 live role docs still store convener/treasurer/assistant as the role.
+    for (const legacy of [CV, TR, AC]) {
+      expect(scopesFor({ role: legacy }).length).toBe(21)
+    }
+  })
+})

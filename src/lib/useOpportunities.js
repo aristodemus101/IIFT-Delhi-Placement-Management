@@ -5,6 +5,7 @@ import {
   doc, serverTimestamp, increment,
 } from 'firebase/firestore'
 import { db } from './firebase'
+import { useLiveCollection } from './firestoreCache'
 import { normalizeActivityType } from '../config/activityTaxonomy'
 
 export const STAGE_TYPES = {
@@ -54,20 +55,14 @@ export function blankOpportunity() {
 
 // ── Opportunities feed ────────────────────────────────────────────────────────
 
+// Shared live listener: the pipeline moves while a drive is running, so this
+// stays live — but it is held for the session rather than rebuilt on every
+// visit to the Activity tab.
+const OPP_CONSTRAINTS = [orderBy('createdAt', 'desc')]
+
 export function useOpportunities() {
-  const [opportunities, setOpportunities] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    const q = query(collection(db, 'opportunities'), orderBy('createdAt', 'desc'))
-    const unsub = onSnapshot(q, snap => {
-      setOpportunities(snap.docs.map(d => ({ id: d.id, ...d.data() })))
-      setLoading(false)
-    }, err => { console.error('opportunities error', err); setLoading(false) })
-    return () => unsub()
-  }, [])
-
-  return { opportunities, loading }
+  const { rows, loading } = useLiveCollection('opportunities', { constraints: OPP_CONSTRAINTS })
+  return { opportunities: rows, loading }
 }
 
 // ── Stages subcollection for one opportunity ──────────────────────────────────

@@ -1,4 +1,6 @@
-// useIntel: live Firestore subscription to /intel collection.
+// useIntel: CACHED read of the /intel collection (see firestoreCache.js).
+// Not a live subscription: intel changes in batches, not continuously, so the
+// page fetches once and offers an explicit refresh.
 // Provides search, filter, and IIFT benchmark join (fuzzy, last 3 years).
 //
 // Benchmark logic:
@@ -6,40 +8,24 @@
 //                  within the last 3 calendar years. SIP+Finals count once.
 //   - "IIFT Gap" : appears in peer-college intel data but NOT at IIFT in that window.
 
-import { useState, useEffect, useMemo } from 'react'
-import { collection, query, where, onSnapshot } from 'firebase/firestore'
+import { useMemo } from 'react'
+import { where } from 'firebase/firestore'
 import { db } from './firebase'
+import { useCachedCollection } from './firestoreCache'
 import { fuzzyMatch, normalizeId } from './intel'
 
-export function useIntel({ students = [] } = {}) {
-  const [records, setRecords]   = useState([])
-  const [loading, setLoading]   = useState(true)
-  const [error, setError]       = useState(null)
+const INTEL_CONSTRAINTS = [where('_deleted', '==', false)]
 
-  useEffect(() => {
-    // Simple equality filter on _deleted avoids requiring a composite index.
-    // Sorting is done client-side after enrichment.
-    const q = query(
-      collection(db, 'intel'),
-      where('_deleted', '==', false),
-    )
-    const unsub = onSnapshot(
-      q,
-      snap => {
-        const docs = snap.docs.map(d => ({ _id: d.id, ...d.data() }))
-        docs.sort((a, b) => (a.recruiterName || '').localeCompare(b.recruiterName || ''))
-        setRecords(docs)
-        setLoading(false)
-        setError(null)
-      },
-      err => {
-        console.error('useIntel error', err)
-        setError(err.message)
-        setLoading(false)
-      }
-    )
-    return () => unsub()
-  }, [])
+export function useIntel({ students = [] } = {}) {
+  // CACHED, not live. 3,260 intel records change in batches — someone uploads
+  // a sheet or edits one company — not continuously while you watch. Holding a
+  // socket open all session for that, and refetching every one of those docs
+  // on each tab switch, was the single biggest cost on this page. A refresh
+  // control is both cheaper and more honest about what the data is.
+  const { rows: records, loading, error, refresh, fetchedAt, stale } = useCachedCollection('intel', {
+    constraints: INTEL_CONSTRAINTS,
+    sort: (a, b) => (a.recruiterName || '').localeCompare(b.recruiterName || ''),
+  })
 
   // ── IIFT placed company list (last 3 calendar years, deduplicated) ──────────
   // One entry per unique company name from IIFT student placements.
@@ -114,6 +100,11 @@ export function useIntel({ students = [] } = {}) {
     sectors,
     programs,
     cycles,
+    // Cached rather than live, so the page shows when it last loaded and
+    // offers a way to pull again.
+    refresh,
+    fetchedAt,
+    stale,
   }
 }
 

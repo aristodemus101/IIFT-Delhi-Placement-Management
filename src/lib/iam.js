@@ -62,6 +62,52 @@ export const ROLE_LABELS = {
   [ROLES.FACULTY_COORDINATOR]: 'Faculty Incharge',
 }
 
+// ── Titles ───────────────────────────────────────────────────────────────────
+// A TITLE is an office held by a committee member. It is deliberately NOT a
+// role: every officer is a Committee Member first, and the title adds the
+// elevated permissions on top (docs/IAM.md §2.2).
+//
+// This models what the committee actually is — "everyone in the PC is a
+// member; three of them also hold an office" — instead of three separate
+// roles that happen to carry identical scope sets.
+//
+// The three officer ROLES remain for backwards compatibility: 34 live role
+// docs still use them, firestore.rules still reads them, and migrating that
+// is a separate, riskier change. `effectiveRole` below maps a title onto the
+// role the engine already understands, so both spellings work.
+export const TITLES = {
+  CONVENER: 'convener',
+  TREASURER: 'treasurer',
+  ASSISTANT_CONVENER: 'assistant_convener',
+}
+
+export const ALL_TITLES = Object.values(TITLES)
+
+export const TITLE_LABELS = {
+  [TITLES.CONVENER]: 'Convener',
+  [TITLES.TREASURER]: 'Treasurer',
+  [TITLES.ASSISTANT_CONVENER]: 'Assistant to the Convener',
+}
+
+/**
+ * The role the scope engine should use for a principal.
+ *
+ * A committee member holding a title gets the officer scope set; everyone
+ * else keeps their stored role. This is what lets `{ role: 'committee',
+ * title: 'convener' }` and the legacy `{ role: 'convener' }` behave
+ * identically, so the two can coexist during the transition.
+ */
+export function effectiveRole({ role, title } = {}) {
+  if (role === ROLES.COMMITTEE && ALL_TITLES.includes(title)) return title
+  return role
+}
+
+/** How a person is described in the UI: their office if they hold one. */
+export function displayRole({ role, title } = {}) {
+  if (role === ROLES.COMMITTEE && ALL_TITLES.includes(title)) return TITLE_LABELS[title]
+  return ROLE_LABELS[role] || role
+}
+
 // ── Scopes ───────────────────────────────────────────────────────────────────
 export const SCOPES = {
   STUDENTS_READ: 'students.read',
@@ -184,9 +230,9 @@ export const scopesForRole = (role) =>
  * iam.write, and it does so on top of whatever the role already allows. This
  * preserves today's semantics, where any role can carry the flag.
  */
-export function scopesFor({ role, isMasterAdmin = false, active = true } = {}) {
+export function scopesFor({ role, title, isMasterAdmin = false, active = true } = {}) {
   if (active === false) return []
-  const base = scopesForRole(role)
+  const base = scopesForRole(effectiveRole({ role, title }))
   if (!isMasterAdmin) return base
   return [...new Set([...base, SCOPES.IAM_READ, SCOPES.IAM_WRITE])]
 }
