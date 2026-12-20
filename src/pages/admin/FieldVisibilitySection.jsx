@@ -55,28 +55,21 @@ export default function FieldVisibilitySection({
 
   return (
     <section>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 12 }}>
-        <EyeOff size={15} aria-hidden="true" style={{ color: 'var(--text-3)', marginTop: 2, flexShrink: 0 }} />
-        <div style={{ flex: 1 }}>
-          <h2 style={{ margin: 0, fontSize: 'var(--text-lg)', fontWeight: 'var(--weight-semibold)', color: 'var(--text)' }}>
-            Field visibility
-          </h2>
-          <p style={{ margin: '2px 0 0', fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>
-            Hide a sensitive field from a role. Admins always see everything, and
-            the three offices follow Committee Member.
-          </p>
-        </div>
-        <Btn size="sm" onClick={onSave} disabled={busy || !dirty}>
-          {busy ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}
-        </Btn>
+      {/* The CollapsibleCard supplies the heading; Save sits above the rows. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
         {message ? (
           <span style={{
-            alignSelf: 'center', fontSize: 'var(--text-sm)',
+            fontSize: 'var(--text-sm)',
             color: message.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)',
           }}>
             {message}
           </span>
         ) : null}
+        <span style={{ marginLeft: 'auto' }}>
+          <Btn size="sm" onClick={onSave} disabled={busy || !dirty}>
+            {busy ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}
+          </Btn>
+        </span>
       </div>
 
       <div style={{
@@ -115,7 +108,12 @@ function FieldRow({ field, granted, onChange }) {
 
   return (
     <div style={{
-      display: 'grid', gridTemplateColumns: 'minmax(190px,1.2fr) 1fr auto',
+      display: 'grid',
+      // FIXED tracks, not `auto`. With auto, each row sized its chip column
+      // to its own content, so a row with three chips and a row with one did
+      // not line up and the eye lost the column. The chip track is wide
+      // enough for all three plus the reset button, every row.
+      gridTemplateColumns: 'minmax(230px,1.3fr) minmax(0,1.2fr) 266px',
       alignItems: 'center', gap: 12,
       padding: '10px 14px', borderBottom: '1px solid var(--border)',
     }}>
@@ -133,7 +131,13 @@ function FieldRow({ field, granted, onChange }) {
         {summary}
       </span>
 
-      <span style={{ display: 'flex', alignItems: 'center', gap: 5, justifyContent: 'flex-end' }}>
+      <span style={{
+        // A sub-grid of FIXED tracks, not a flex row. Right-aligning chips of
+        // differing widths left every row starting at a different x, so the
+        // column never read as a column.
+        display: 'grid', gridTemplateColumns: '92px 72px 56px 26px',
+        alignItems: 'center', gap: 5, justifyItems: 'stretch',
+      }}>
         {TOGGLEABLE.map((r) => {
           const on = selected.includes(r)
           return (
@@ -144,8 +148,9 @@ function FieldRow({ field, granted, onChange }) {
               aria-pressed={on}
               title={`${on ? 'Hide from' : 'Show to'} ${ROLE_LABELS[r] || r}`}
               style={{
-                display: 'inline-flex', alignItems: 'center', gap: 4,
-                padding: '4px 9px', fontSize: 'var(--text-xs)', fontFamily: 'inherit',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                gap: 4, width: '100%',
+                padding: '4px 6px', fontSize: 'var(--text-xs)', fontFamily: 'inherit',
                 fontWeight: on ? 'var(--weight-semibold)' : 'var(--weight-medium)',
                 border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
                 borderRadius: 999, cursor: 'pointer', whiteSpace: 'nowrap',

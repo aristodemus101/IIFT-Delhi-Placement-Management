@@ -18,11 +18,12 @@ import { usePcGroups } from '../lib/usePcGroups'
 import TeamAccessSection from './admin/TeamAccessSection'
 import PageAccessSection from './admin/PageAccessSection'
 import FieldVisibilitySection from './admin/FieldVisibilitySection'
+import CollapsibleCard from './admin/CollapsibleCard'
 import { usePermissions } from '../lib/usePermissions'
 import {
   ShieldCheck, User, AlertTriangle, Sheet, RefreshCw, ExternalLink, CheckCircle,
   Database, Plus, Archive, RotateCcw, Crown, Trash2, Briefcase, GraduationCap,
-  UserPlus, UserMinus, Mail
+  UserPlus, UserMinus, Mail, Lock, EyeOff
 } from 'lucide-react'
 import {
   collection, doc, setDoc, updateDoc, getDoc, getDocs, query, where,
@@ -396,60 +397,60 @@ export default function AdminPage() {
           onToggleMaster={handleToggleMasterAdmin}
         />
 
-        {/* ── Page & action access ────────────────────────────────────────
-            Who can open which tab, and run which action. Kept OUT of the
-            Advanced block: this is how a TPO is given or denied Alum Base,
-            which is everyday work, not a rarely-touched override. */}
-        <div style={{ marginTop: 32 }}>
-          <PageAccessSection
-            pagePerms={pagePerms}
-            actionPerms={actionPerms}
-            onChangePages={(key, roles) => setPagePerms((prev) => {
-              const next = { ...prev }
-              if (roles === undefined) delete next[key]; else next[key] = roles
-              return next
-            })}
-            onChangeActions={(key, roles) => setActionPerms((prev) => {
-              const next = { ...prev }
-              if (roles === undefined) delete next[key]; else next[key] = roles
-              return next
-            })}
-            onSave={saveAccessPerms}
-            dirty={accessPermsDirty}
-            busy={accessBusy}
-            message={accessMsg}
-          />
+        {/* ── Access settings ─────────────────────────────────────────────
+            Both are consulted occasionally and change rarely, but each draws
+            a long table — left open they pushed the everyday committee list
+            off the screen. Collapsed, each still states what is inside and
+            flags any override, so nothing hides silently. */}
+        <div style={{ marginTop: 28, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <CollapsibleCard
+            icon={Lock}
+            title="Page & action access"
+            subtitle="Grant or remove a tab for Committee Members, TPOs and Faculty Incharges. Admins always have access."
+            summary={`${CONFIGURABLE_PAGES.length} pages · ${CONFIGURABLE_ACTIONS.length} actions`}
+            changedCount={
+              Object.keys(pagePerms || {}).length + Object.keys(actionPerms || {}).length
+            }
+          >
+            <PageAccessSection
+              pagePerms={pagePerms}
+              actionPerms={actionPerms}
+              onChangePages={(key, roles) => setPagePerms((prev) => {
+                const next = { ...prev }
+                if (roles === undefined) delete next[key]; else next[key] = roles
+                return next
+              })}
+              onChangeActions={(key, roles) => setActionPerms((prev) => {
+                const next = { ...prev }
+                if (roles === undefined) delete next[key]; else next[key] = roles
+                return next
+              })}
+              onSave={saveAccessPerms}
+              dirty={accessPermsDirty}
+              busy={accessBusy}
+              message={accessMsg}
+            />
+          </CollapsibleCard>
+
+          {isMasterAdmin && (
+            <CollapsibleCard
+              icon={EyeOff}
+              title="Field visibility"
+              subtitle="Hide a sensitive field from a role. Admins always see everything, and the three offices follow Committee Member."
+              summary={`${CONFIGURABLE_FIELDS.length} fields`}
+              changedCount={Object.keys(fieldPerms || {}).length}
+            >
+              <FieldVisibilitySection
+                fieldPerms={fieldPerms}
+                savedFieldPerms={savedFieldPerms}
+                onChange={(key, roles) => setFieldPerms((prev) => ({ ...prev, [key]: roles }))}
+                onSave={saveFieldPerms}
+                busy={fieldPermsBusy}
+                message={fieldPermsMsg}
+              />
+            </CollapsibleCard>
+          )}
         </div>
-
-        {/* ── Advanced: role-wide overrides ──────────────────────────────
-            Field visibility and page/action access are role-wide switches that
-            are rarely touched. They used to sit open beside the member list,
-            which gave "where do I change what someone can see?" two different
-            answers. Collapsed by default: the committee list above is the
-            everyday screen. */}
-        {isMasterAdmin && (
-        <details style={{ marginTop: 32 }}>
-          <summary style={{
-            cursor: 'pointer', fontSize: 15, fontWeight: 600, color: 'var(--text)',
-            padding: '8px 0',
-          }}>
-            Advanced — field visibility
-          </summary>
-          <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--text-3)', maxWidth: 560, lineHeight: 1.55 }}>
-            Hide individual fields, such as CTC, from a role. Most teams never
-            need this.
-          </p>
-          <FieldVisibilitySection
-            fieldPerms={fieldPerms}
-            savedFieldPerms={savedFieldPerms}
-            onChange={(key, roles) => setFieldPerms((prev) => ({ ...prev, [key]: roles }))}
-            onSave={saveFieldPerms}
-            busy={fieldPermsBusy}
-            message={fieldPermsMsg}
-          />
-
-        </details>
-        )}
 
         {/* ── Cohort Management ─────────────────────────────────────────── */}
         <div style={{ marginTop: 32 }}>
