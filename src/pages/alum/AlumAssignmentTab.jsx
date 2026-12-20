@@ -45,9 +45,23 @@ export default function AlumAssignmentTab() {
     return map
   }, [alumni, cohorts])
 
-  const loadPerPc = useMemo(() => {
+  // How many alumni each PC is actually responsible for.
+  //
+  // There are TWO ways an alum reaches a PC and this used to count only one.
+  // The master workbook arrived with 5,969 alumni already assigned to a named
+  // PC (stored as manualPcIds), and because the tab summed cohort rules
+  // alone, every PC showed zero and the screen looked empty.
+  const directPerPc = useMemo(() => {
     const map = {}
-    for (const p of pcs) map[p.id] = 0
+    for (const a of alumni) {
+      const ids = Array.isArray(a.manualPcIds) ? a.manualPcIds : []
+      for (const id of ids) map[id] = (map[id] || 0) + 1
+    }
+    return map
+  }, [alumni])
+
+  const cohortPerPc = useMemo(() => {
+    const map = {}
     for (const [cohortId, pcIds] of Object.entries(assignments)) {
       const n = sizes[cohortId] || 0
       if (!pcIds?.length) continue
@@ -56,7 +70,15 @@ export default function AlumAssignmentTab() {
       for (const id of pcIds) map[id] = (map[id] || 0) + each
     }
     return map
-  }, [assignments, sizes, pcs])
+  }, [assignments, sizes])
+
+  const loadPerPc = useMemo(() => {
+    const map = {}
+    for (const p of pcs) {
+      map[p.id] = (directPerPc[p.id] || 0) + (cohortPerPc[p.id] || 0)
+    }
+    return map
+  }, [pcs, directPerPc, cohortPerPc])
 
   const visiblePcs = useMemo(
     () => (group === 'all' ? pcs : pcs.filter((p) => p.groupId === group)),
@@ -211,6 +233,18 @@ export default function AlumAssignmentTab() {
                   </strong>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)' }}>alumni</span>
                 </div>
+                {/* Where the number comes from. A PC who holds 343 alumni
+                    directly and none by cohort is in a different position
+                    from one who holds them all through a year rule. */}
+                {(directPerPc[p.id] || 0) > 0 && (cohortPerPc[p.id] || 0) > 0 ? (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)', marginTop: 2 }}>
+                    {directPerPc[p.id]} direct · {Math.round(cohortPerPc[p.id])} by cohort
+                  </div>
+                ) : (directPerPc[p.id] || 0) > 0 ? (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)', marginTop: 2 }}>
+                    assigned directly
+                  </div>
+                ) : null}
                 <div
                   role="presentation"
                   style={{ marginTop: 6, height: 3, borderRadius: 2, background: 'var(--surface2)', overflow: 'hidden' }}
