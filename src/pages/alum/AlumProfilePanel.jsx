@@ -50,6 +50,20 @@ export default function AlumProfilePanel({
 
   const dirty = draft.trim().length > 0 || callNote.trim().length > 0
 
+  useEffect(() => {
+    if (!alum) return undefined
+
+    const bodyOverflow = document.body.style.overflow
+    const rootOverflow = document.documentElement.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
+
+    return () => {
+      document.body.style.overflow = bodyOverflow
+      document.documentElement.style.overflow = rootOverflow
+    }
+  }, [alum])
+
   const tryClose = useCallback(() => {
     // Never silently discard typing. A confirm here is warranted because the
     // text cannot be recovered afterwards.
@@ -155,7 +169,7 @@ export default function AlumProfilePanel({
           position: 'fixed', top: 0, right: 0, bottom: 0, zIndex: 190,
           width: 'min(480px, 100vw)', display: 'flex', flexDirection: 'column',
           background: 'var(--surface)', borderLeft: '1px solid var(--border)',
-          boxShadow: '-12px 0 36px rgba(0,0,0,.14)',
+          boxShadow: '-12px 0 36px rgba(0,0,0,.14)', overflow: 'hidden',
           animation: 'alumSlide .2s cubic-bezier(.22,1,.36,1)',
         }}
       >
@@ -219,7 +233,10 @@ export default function AlumProfilePanel({
           </button>
         </header>
 
-        <div style={{ flex: 1, overflow: 'auto', padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div style={{
+          flex: 1, minHeight: 0, overflow: 'auto', overscrollBehavior: 'contain',
+          padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 18,
+        }}>
           {/* Assignment */}
           <Section title="PC assignment">
             {owners.length ? (
