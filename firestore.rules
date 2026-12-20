@@ -18,8 +18,17 @@ service cloud.firestore {
     // elevated ones: approving placement proposals, writing student records
     // and managing intel. They do NOT get student deletion or financials —
     // those stay admin-only.
+    // An officer is a COMMITTEE MEMBER holding a title, not a separate role:
+    // everyone in the PC is a member, and three of them also hold an office
+    // (docs/IAM.md §2.2). The legacy officer ROLES are still accepted so an
+    // older role doc keeps working, but `title` is the model going forward.
+    function heldTitle() {
+      return isAuthed() && roleData().role == 'committee'
+             && roleData().get('title', '') in ['convener', 'treasurer', 'assistant_convener'];
+    }
     function isOfficer() {
-      return isAuthed() && roleData().role in ['convener', 'treasurer', 'assistant_convener'];
+      return heldTitle()
+             || (isAuthed() && roleData().role in ['convener', 'treasurer', 'assistant_convener']);
     }
 
     // hasRole: placement committee roles (students/pipeline data).

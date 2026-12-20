@@ -20,7 +20,7 @@ const GROUPS = [
 ]
 
 const MEMBERS = [
-  { uid: 'u1', email: 'bobba_d28@iift.edu', displayName: 'Bobba Devishwar Reddy', role: 'convener', groupId: 'PC2628' },
+  { uid: 'u1', email: 'bobba_d28@iift.edu', displayName: 'Bobba Devishwar Reddy', role: 'committee', title: 'convener', groupId: 'PC2628' },
   { uid: 'u2', email: 'devjit_d28@iift.edu', displayName: 'Devjit A S', role: 'committee', groupId: 'PC2628' },
   { uid: 'u3', email: 'arnav_d27@iift.edu', displayName: 'Arnav Joshi', role: 'committee', groupId: 'PC2527', pendingFirstLogin: true },
   { uid: 'u4', email: 'divyaansh_d27@iift.edu', displayName: 'Divyaansh Mehta', role: 'admin', isMasterAdmin: true },
@@ -126,17 +126,29 @@ describe('invited people get their own card', () => {
 })
 
 describe('changing a role', () => {
-  it('saves immediately and offers an undo', async () => {
-    const onSetRole = vi.fn().mockResolvedValue()
-    renderIt({ onSetRole })
+  it('saves an office immediately and offers an undo', async () => {
+    const onSetTitle = vi.fn().mockResolvedValue()
+    renderIt({ onSetTitle })
     fireEvent.click(screen.getByText('PC 2026-28'))
-    const select = screen.getByLabelText('Role for Devjit A S')
-    fireEvent.change(select, { target: { value: 'treasurer' } })
-    await waitFor(() => expect(onSetRole).toHaveBeenCalledWith(
+    fireEvent.change(screen.getByLabelText('Office for Devjit A S'), { target: { value: 'treasurer' } })
+    await waitFor(() => expect(onSetTitle).toHaveBeenCalledWith(
       expect.objectContaining({ uid: 'u2' }), 'treasurer',
     ))
     expect(await screen.findByText(/is now Treasurer/)).toBeTruthy()
     expect(screen.getByText('Undo')).toBeTruthy()
+  })
+
+  it('clears an office back to plain membership', async () => {
+    const onSetTitle = vi.fn().mockResolvedValue()
+    renderIt({
+      onSetTitle,
+      members: [{ uid: 'o1', email: 'o@iift.edu', displayName: 'Officer', role: 'committee', title: 'convener', groupId: 'PC2628' }],
+    })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    fireEvent.change(screen.getByLabelText('Office for Officer'), { target: { value: '' } })
+    await waitFor(() => expect(onSetTitle).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'o1' }), null,
+    ))
   })
 
   it('restores the previous role when undo is used', async () => {
@@ -150,14 +162,23 @@ describe('changing a role', () => {
     ))
   })
 
-  it('offers the three offices plus committee', () => {
+  it('offers the three offices as a separate field from the role', () => {
     renderIt()
     fireEvent.click(screen.getByText('PC 2026-28'))
-    const opts = [...screen.getByLabelText('Role for Devjit A S').options].map((o) => o.text)
-    expect(opts).toContain('Convener')
-    expect(opts).toContain('Treasurer')
-    expect(opts).toContain('Assistant to the Convener')
-    expect(opts).toContain('Committee Member')
+    const offices = [...screen.getByLabelText('Office for Devjit A S').options].map((o) => o.text)
+    expect(offices).toEqual(['No office', 'Convener', 'Treasurer', 'Assistant to the Convener'])
+    // ...and inside a committee there is exactly ONE role.
+    const roles = [...screen.getByLabelText('Role for Devjit A S').options].map((o) => o.text)
+    expect(roles).toEqual(['Committee Member'])
+  })
+
+  it('shows an officer by their office, not a separate role', () => {
+    renderIt({
+      isMasterAdmin: false,
+      members: [{ uid: 'o2', email: 'o2@iift.edu', displayName: 'Chief', role: 'committee', title: 'convener', groupId: 'PC2628' }],
+    })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    expect(screen.getByText('Convener')).toBeTruthy()
   })
 
   it('always includes the member\'s current role, even an unusual one', () => {

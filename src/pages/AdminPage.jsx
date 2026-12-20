@@ -392,6 +392,7 @@ export default function AdminPage() {
             await createGroup(startYear, endYear, label)
           }}
           onSetActive={async (m, active) => { await upsertMember({ ...m, active }) }}
+          onSetTitle={async (m, title) => { await upsertMember({ ...m, title }) }}
           onToggleMaster={handleToggleMasterAdmin}
         />
 

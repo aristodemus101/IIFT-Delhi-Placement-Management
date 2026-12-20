@@ -19,7 +19,11 @@ const REGION = 'asia-south1'
 
 // Mirror of src/lib/iam.js. Kept in sync by src/__tests__/iam.test.js, which
 // reads this file's exported tables.
-const PC_OFFICER_ROLES = ['convener', 'treasurer', 'assistant_convener']
+// Offices a committee member can hold. These are TITLES, not roles: every
+// officer is a Committee Member first (docs/IAM.md §2.2).
+const PC_TITLES = ['convener', 'treasurer', 'assistant_convener']
+// Legacy: the same three also exist as roles on older docs. Still accepted.
+const PC_OFFICER_ROLES = [...PC_TITLES]
 const PC_ROLES = [...PC_OFFICER_ROLES, 'committee']
 const STANDING_ROLES = ['admin', 'tpo', 'faculty_coordinator']
 const ALL_ROLES = [...PC_ROLES, ...STANDING_ROLES]
@@ -231,6 +235,22 @@ exports.upsertMember = onCall(opts, async (request) => {
   const role = requireRole(d.role)
   const displayName = d.displayName ? requireString(d.displayName, 'displayName', MAX_NAME) : ''
 
+  // A title is only meaningful on a committee member. Rejecting it elsewhere
+  // stops a stray title being stored where the rules would ignore it anyway,
+  // which would show an office in the UI that grants nothing.
+  let title = null
+  if (d.title !== undefined && d.title !== null && d.title !== '') {
+    if (role !== 'committee') {
+      throw new HttpsError('invalid-argument',
+        'Only a Committee Member can hold an office.')
+    }
+    if (!PC_TITLES.includes(d.title)) {
+      throw new HttpsError('invalid-argument',
+        `Unknown office "${d.title}". Expected one of: ${PC_TITLES.join(', ')}.`)
+    }
+    title = d.title
+  }
+
   let groupId = null
   if (requiresGroup(role)) {
     groupId = requireGroupId(d.groupId)
@@ -287,6 +307,7 @@ exports.upsertMember = onCall(opts, async (request) => {
 
   const payload = {
     role,
+    title,
     groupId,
     email,
     displayName: displayName || before?.displayName || userRecord.displayName || '',
@@ -373,4 +394,4 @@ exports.deactivateMember = onCall(opts, async (request) => {
 })
 
 // Exported for the parity tests.
-exports._internal = { ALL_ROLES, PC_ROLES, PC_OFFICER_ROLES, requiresGroup }
+exports._internal = { ALL_ROLES, PC_ROLES, PC_OFFICER_ROLES, PC_TITLES, requiresGroup }

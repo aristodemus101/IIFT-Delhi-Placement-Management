@@ -5,7 +5,10 @@ import {
 } from 'lucide-react'
 import { Badge, Btn, Spinner, Modal, Input } from '../../components/UI'
 import { Toast, useToast } from '../../components/AlumUI'
-import { ROLES, ROLE_LABELS, PC_ROLES, PC_OFFICER_ROLES, isOfficer } from '../../lib/iam'
+import {
+  ROLES, ROLE_LABELS, PC_ROLES, PC_OFFICER_ROLES, isOfficer,
+  TITLES, ALL_TITLES, TITLE_LABELS, displayRole,
+} from '../../lib/iam'
 import { initialsOf } from '../../lib/alumni'
 
 /**
@@ -22,12 +25,10 @@ import { initialsOf } from '../../lib/alumni'
  */
 
 // Roles assignable inside a committee, in seniority order.
-const COMMITTEE_ROLE_OPTIONS = [
-  ROLES.CONVENER,
-  ROLES.TREASURER,
-  ROLES.ASSISTANT_CONVENER,
-  ROLES.COMMITTEE,
-]
+// Inside a committee there is ONE role — Committee Member. The three offices
+// are a separate field, because that is what they are: a member who also
+// holds a title, not a different kind of person.
+const COMMITTEE_ROLE_OPTIONS = [ROLES.COMMITTEE]
 
 const STANDING_ROLE_OPTIONS = [ROLES.ADMIN, ROLES.TPO, ROLES.FACULTY_COORDINATOR]
 
@@ -42,7 +43,7 @@ const INVITED = '__invited__'
 export default function TeamAccessSection({
   groups, members, isMasterAdmin, currentUid,
   onSetRole, onAddMember, onRemoveMember, onCreateGroup, onToggleMaster,
-  onSetActive, busy,
+  onSetActive, onSetTitle, busy,
 }) {
   const { toast, show, dismiss, runUndo } = useToast()
   const [expanded, setExpanded] = useState(null)
@@ -81,6 +82,21 @@ export default function TeamAccessSection({
       show(e?.message || 'Could not change their access')
     }
   }, [onSetActive, show])
+
+  const setTitle = useCallback(async (m, title) => {
+    const prev = m.title || null
+    if (title === prev) return
+    try {
+      await onSetTitle(m, title)
+      show(
+        title ? `${m.displayName || m.email} is now ${TITLE_LABELS[title]}`
+              : `${m.displayName || m.email} no longer holds an office`,
+        () => onSetTitle(m, prev),
+      )
+    } catch (e) {
+      show(e?.message || 'Could not change the office')
+    }
+  }, [onSetTitle, show])
 
   const setRole = useCallback(async (m, role) => {
     const prev = m.role
@@ -124,7 +140,7 @@ export default function TeamAccessSection({
             const gid = g.groupId || g.id
             const list = byGroup.map[gid] || []
             const open = expanded === gid
-            const officers = list.filter((m) => isOfficer(m.role))
+            const officers = list.filter((m) => isOfficer(m.role) || m.title)
             return (
               <button
                 key={gid}
@@ -157,8 +173,8 @@ export default function TeamAccessSection({
                       style={{
                         width: 22, height: 22, borderRadius: 999, marginLeft: i ? -5 : 0,
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        background: isOfficer(m.role) ? 'var(--accent)' : 'var(--surface2)',
-                        color: isOfficer(m.role) ? '#fff' : 'var(--text-2)',
+                        background: (isOfficer(m.role) || m.title) ? 'var(--accent)' : 'var(--surface2)',
+                        color: (isOfficer(m.role) || m.title) ? '#fff' : 'var(--text-2)',
                         border: '1.5px solid var(--surface)',
                         fontSize: 8.5, fontWeight: 'var(--weight-bold)',
                       }}
@@ -304,6 +320,7 @@ export default function TeamAccessSection({
             onRemove={onRemoveMember}
             onToggleMaster={onToggleMaster}
             onSetActive={setActive}
+            onSetTitle={setTitle}
             onAdd={() => setAddTo(expanded)}
           />
         ) : null}
@@ -363,7 +380,7 @@ function SectionHead({ icon: Icon, title, sub, action }) {
 
 function MemberList({
   title, members, roleOptions, isMasterAdmin, currentUid, busy,
-  onSetRole, onRemove, onToggleMaster, onSetActive, onAdd, bare,
+  onSetRole, onRemove, onToggleMaster, onSetActive, onSetTitle, onAdd, bare,
 }) {
   const sorted = useMemo(() => {
     const rank = (r) => {
@@ -416,8 +433,8 @@ function MemberList({
             <span aria-hidden="true" style={{
               flexShrink: 0, width: 26, height: 26, borderRadius: 999,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: isOfficer(m.role) ? 'var(--accent)' : 'var(--accent-bg)',
-              color: isOfficer(m.role) ? '#fff' : 'var(--accent-text)',
+              background: (isOfficer(m.role) || m.title) ? 'var(--accent)' : 'var(--accent-bg)',
+              color: (isOfficer(m.role) || m.title) ? '#fff' : 'var(--accent-text)',
               fontSize: 9.5, fontWeight: 'var(--weight-bold)',
             }}>
               {initialsOf(m.displayName || m.email)}
@@ -451,6 +468,27 @@ function MemberList({
           </span>
 
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {/* Office, for a committee member. Separate from the role because
+                an officer IS a committee member — the title adds to it. */}
+            {isMasterAdmin && m.role === ROLES.COMMITTEE && onSetTitle ? (
+              <select
+                value={m.title || ''}
+                disabled={busy}
+                onChange={(e) => onSetTitle(m, e.target.value || null)}
+                aria-label={`Office for ${m.displayName || m.email}`}
+                style={{
+                  padding: '5px 7px', fontSize: 'var(--text-sm)', fontFamily: 'inherit',
+                  border: `1px solid ${m.title ? 'var(--accent)' : 'var(--border)'}`,
+                  borderRadius: 'var(--radius)',
+                  background: m.title ? 'var(--accent-bg)' : 'var(--surface)',
+                  color: m.title ? 'var(--accent-text)' : 'var(--text-3)',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="">No office</option>
+                {ALL_TITLES.map((t) => <option key={t} value={t}>{TITLE_LABELS[t]}</option>)}
+              </select>
+            ) : null}
             {isMasterAdmin ? (
               <select
                 value={m.role}
@@ -471,7 +509,7 @@ function MemberList({
                 ))}
               </select>
             ) : (
-              <Badge color={isOfficer(m.role) ? 'blue' : 'gray'}>{ROLE_LABELS[m.role] || m.role}</Badge>
+              <Badge color={isOfficer(m.role) || m.title ? 'blue' : 'gray'}>{displayRole(m)}</Badge>
             )}
           </span>
 

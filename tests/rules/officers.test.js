@@ -238,3 +238,95 @@ describe('an unknown role string grants nothing', () => {
       await assertFails(as('u1').doc('students/s1').get())
     })
 })
+
+// ── Titles: membership + office ──────────────────────────────────────────────
+// An officer is a COMMITTEE MEMBER holding a title, not a separate role.
+// These pin that the rules read the title, and that a title cannot be forged
+// into powers the office does not carry.
+describe('officer titles on a committee member', () => {
+  const TITLES = ['convener', 'treasurer', 'assistant_convener']
+
+  it('lets a titled committee member approve a proposal', async () => {
+    for (const title of TITLES) {
+      const uid = `t_${title}`
+      await seedRole(env, uid, 'committee', { title })
+      await seedDoc(env, `pendingChanges/p_${title}`, {
+        proposedBy: 'someone_else', status: 'pending', type: 'place',
+      })
+      await assertSucceeds(
+        env.authenticatedContext(uid).firestore()
+          .doc(`pendingChanges/p_${title}`)
+          .update({ status: 'approved', approvedBy: uid }),
+      )
+    }
+  })
+
+  it('still refuses a plain committee member', async () => {
+    await seedRole(env, 'plain_cm', 'committee')
+    await seedDoc(env, 'pendingChanges/p_plain', {
+      proposedBy: 'someone_else', status: 'pending', type: 'place',
+    })
+    await assertFails(
+      env.authenticatedContext('plain_cm').firestore()
+        .doc('pendingChanges/p_plain')
+        .update({ status: 'approved', approvedBy: 'plain_cm' }),
+    )
+  })
+
+  it('upholds four-eyes: a titled member cannot approve their own proposal', async () => {
+    await seedRole(env, 'self_cv', 'committee', { title: 'convener' })
+    await seedDoc(env, 'pendingChanges/p_self', {
+      proposedBy: 'self_cv', status: 'pending', type: 'place',
+    })
+    await assertFails(
+      env.authenticatedContext('self_cv').firestore()
+        .doc('pendingChanges/p_self')
+        .update({ status: 'approved', approvedBy: 'self_cv' }),
+    )
+  })
+
+  it('lets a titled member write student records', async () => {
+    await seedBatch(env, '2026-2028')
+    await seedRole(env, 'w_cv', 'committee', { title: 'convener' })
+    await assertSucceeds(
+      env.authenticatedContext('w_cv').firestore()
+        .doc('students/s_new').set(studentDoc('2026-2028')),
+    )
+  })
+
+  it('never lets a title delete a student — that stays admin-only', async () => {
+    await seedDoc(env, 'students/s_del', studentDoc('2026-2028'))
+    for (const title of TITLES) {
+      const uid = `d_${title}`
+      await seedRole(env, uid, 'committee', { title })
+      await assertFails(
+        env.authenticatedContext(uid).firestore().doc('students/s_del').delete(),
+      )
+    }
+  })
+
+  it('ignores a title on a role that cannot hold one', async () => {
+    // A TPO with a stray title must not gain approval rights.
+    await seedRole(env, 'tpo_fake', 'tpo', { title: 'convener' })
+    await seedDoc(env, 'pendingChanges/p_tpo', {
+      proposedBy: 'other', status: 'pending', type: 'place',
+    })
+    await assertFails(
+      env.authenticatedContext('tpo_fake').firestore()
+        .doc('pendingChanges/p_tpo')
+        .update({ status: 'approved', approvedBy: 'tpo_fake' }),
+    )
+  })
+
+  it('ignores an unrecognised title', async () => {
+    await seedRole(env, 'cm_bogus', 'committee', { title: 'president' })
+    await seedDoc(env, 'pendingChanges/p_bogus', {
+      proposedBy: 'other', status: 'pending', type: 'place',
+    })
+    await assertFails(
+      env.authenticatedContext('cm_bogus').firestore()
+        .doc('pendingChanges/p_bogus')
+        .update({ status: 'approved', approvedBy: 'cm_bogus' }),
+    )
+  })
+})
