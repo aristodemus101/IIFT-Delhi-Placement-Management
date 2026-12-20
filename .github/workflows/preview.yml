@@ -34,4 +34,5 @@ jobs:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_STAGING }}
           projectId: placement-mgmt-staging
+          target: staging
           # No channelId = creates a temporary preview channel, auto-expires in 7 days

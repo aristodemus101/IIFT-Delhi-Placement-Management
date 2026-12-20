@@ -26,7 +26,7 @@
   },
   "hosting": [
     {
-      "site": "placement-management-6133f",
+      "target": "production",
       "public": "dist",
       "ignore": [
         "firebase.json",
@@ -97,7 +97,7 @@
       ]
     },
     {
-      "site": "iiftd-pc",
+      "target": "staging",
       "public": "dist",
       "ignore": [
         "firebase.json",
