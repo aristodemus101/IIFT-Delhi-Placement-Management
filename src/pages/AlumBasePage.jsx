@@ -41,7 +41,12 @@ export default function AlumBasePage() {
   return (
     <div style={{
       display: 'flex', flexDirection: 'column',
-      flex: 1, minHeight: 0, overflow: 'hidden',
+      // flex:1 only fills the screen if EVERY ancestor is a full-height flex
+      // column. height:100% is the belt to that braces: if the outlet is ever
+      // rendered as a plain block (an older cached bundle, a new wrapper, a
+      // different route shell), the page still takes the full height instead
+      // of collapsing to content and leaving half the screen blank.
+      flex: 1, height: '100%', minHeight: 0, overflow: 'hidden',
     }}>
       <PageHeader
         title="Alum Base"
@@ -211,7 +216,10 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+    <div style={{
+      display: 'flex', flexDirection: 'column',
+      flex: 1, minHeight: 0, height: '100%', overflow: 'hidden',
+    }}>
       {/* Stats: click to filter, click again to clear. */}
       <div style={{
         display: 'flex', gap: 8, flexWrap: 'wrap', padding: '10px 24px',

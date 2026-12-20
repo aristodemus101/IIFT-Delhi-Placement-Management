@@ -97,7 +97,11 @@ export default function Layout() {
   const isCompactSidebar = !isNarrow && sidebarCollapsed
 
   const hasActiveCohorts = activeBatches.length > 0
-  const isAlumBase = location.pathname.replace(/\/+$/, '') === '/alum-base'
+  // Pages that own their scrolling need the outlet to be a flex column they
+  // can fill, not a scroll container that sizes to content. Keyed by route so
+  // every other page keeps the default behaviour it was built against.
+  const SELF_SCROLLING = ['/alum-base']
+  const isAlumBase = SELF_SCROLLING.includes(location.pathname.replace(/\/+$/, ''))
   const outletStyle = {
     flex: 1,
     overflow: isAlumBase ? 'hidden' : 'auto',
