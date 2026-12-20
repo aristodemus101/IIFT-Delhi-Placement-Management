@@ -97,6 +97,14 @@ export default function Layout() {
   const isCompactSidebar = !isNarrow && sidebarCollapsed
 
   const hasActiveCohorts = activeBatches.length > 0
+  const isAlumBase = location.pathname.replace(/\/+$/, '') === '/alum-base'
+  const outletStyle = {
+    flex: 1,
+    overflow: isAlumBase ? 'hidden' : 'auto',
+    minHeight: 0,
+    background: 'var(--surface)',
+    ...(isAlumBase ? { display: 'flex', flexDirection: 'column' } : {}),
+  }
   const courseAllLabel = 'All'
 
   const scopedStats = useMemo(() => {
@@ -453,7 +461,7 @@ export default function Layout() {
               )}
             </div>
           )}
-          <div style={{ flex: 1, overflow: 'auto', minHeight: 0, background: 'var(--surface)' }}>
+          <div style={outletStyle}>
             <Outlet context={{ setWorkspaceActions }} />
           </div>
         </main>
@@ -532,7 +540,7 @@ export default function Layout() {
       )}
 
       {/* Page content — full width, always visible */}
-      <div style={{ flex: 1, overflow: 'auto', minHeight: 0, background: 'var(--surface)' }}>
+      <div style={outletStyle}>
         <Outlet context={{ setWorkspaceActions }} />
       </div>
 

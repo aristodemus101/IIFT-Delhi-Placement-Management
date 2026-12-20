@@ -41,10 +41,7 @@ export default function AlumBasePage() {
   return (
     <div style={{
       display: 'flex', flexDirection: 'column',
-      // height:100% + overflow:hidden keeps this page inside the Outlet's own
-      // scroll container. Without the hidden, a tall page (200 rows) spills
-      // out and the OUTER container scrolls the whole app instead of the list.
-      height: '100%', minHeight: 0, overflow: 'hidden',
+      flex: 1, minHeight: 0, overflow: 'hidden',
     }}>
       <PageHeader
         title="Alum Base"
@@ -375,7 +372,7 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
       </div>
 
       {/* List */}
-      <div ref={listRef} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+      <div ref={listRef} style={{ flex: 1, overflow: 'auto', minHeight: 0, overscrollBehavior: 'contain' }}>
         {sorted.length === 0 ? (
           <EmptyState query={query} nFilters={nFilters} onClear={clearAll} />
         ) : (
