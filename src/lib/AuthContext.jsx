@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth'
 import { doc, getDoc, setDoc, updateDoc, onSnapshot, serverTimestamp } from 'firebase/firestore'
-import { auth, googleProvider, db } from './firebase'
+import { auth, googleProvider, db, callBootstrapOwnRole } from './firebase'
 import { MASTER_ADMIN_EMAILS } from './roleConfig'
 
 // Installed PWAs use redirect sign-in because popups are blocked on iOS standalone
@@ -73,29 +73,20 @@ export function AuthProvider({ children }) {
         const roleSnap = await getDoc(roleRef)
 
         if (!roleSnap.exists()) {
-          // First login: bootstrap the role doc
-          if (isMaster) {
-            await setDoc(roleRef, {
-              role: 'admin', isMasterAdmin: true,
-              email: u.email, displayName: u.displayName, photoURL: u.photoURL,
-              addedAt: serverTimestamp(), addedBy: 'system',
-            })
-          } else {
-            // Pull assigned role from the roleMap in authorizedUsers
-            const authSnap2 = await getDoc(doc(db, 'config', 'authorizedUsers'))
-            const roleMap   = authSnap2.exists() ? (authSnap2.data()?.roleMap || {}) : {}
-            const assigned  = roleMap[u.email.replace(/\./g, '_')] || null
-            if (!assigned) {
-              setUser(null); setRole(null); setIsMasterAdmin(false)
-              setAuthStatus('unauthorized')
-              await signOut(auth)
-              return
-            }
-            await setDoc(roleRef, {
-              role: assigned, isMasterAdmin: false,
-              email: u.email, displayName: u.displayName, photoURL: u.photoURL,
-              addedAt: serverTimestamp(), addedBy: 'admin',
-            })
+          // No role doc yet. The CLIENT cannot create one: firestore.rules
+          // denies roles/{uid} creation outright, because a self-create rule
+          // let any signed-in account mint itself master admin.
+          //
+          // bootstrapOwnRole does it server-side instead, taking the role from
+          // config/authorizedUsers rather than from anything the client sends.
+          try {
+            await callBootstrapOwnRole()
+          } catch (e) {
+            // Not on the allowlist, or provisioning failed: no access.
+            setUser(null); setRole(null); setIsMasterAdmin(false)
+            setAuthStatus('unauthorized')
+            await signOut(auth)
+            return
           }
         } else if (isMaster) {
           // Ensure master admin flag is always correct even if manually changed

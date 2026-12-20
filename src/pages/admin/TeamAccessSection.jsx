@@ -361,6 +361,12 @@ export default function TeamAccessSection({
   )
 }
 
+/** Shorten for the row; the full value stays available on hover (title). */
+function truncate(v, max) {
+  const str = String(v || '')
+  return str.length > max ? `${str.slice(0, max - 1)}\u2026` : str
+}
+
 function SectionHead({ icon: Icon, title, sub, action }) {
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 12 }}>
@@ -422,8 +428,14 @@ function MemberList({
         <div
           key={m.uid}
           style={{
-            display: 'grid', gridTemplateColumns: 'minmax(160px,1.4fr) minmax(170px,1.6fr) 210px auto',
-            alignItems: 'center', gap: 12,
+            display: 'grid',
+            // Fixed tracks for the controls. The old '210px auto' held ONE
+            // dropdown; it now holds two (office + role) plus the action
+            // buttons, so they overflowed and overlapped each other. Each
+            // column is sized for what it actually contains, and minmax(0,…)
+            // on the text columns lets them shrink instead of pushing.
+            gridTemplateColumns: 'minmax(0,1.3fr) minmax(0,1.5fr) 150px 150px 86px',
+            alignItems: 'center', gap: 10,
             padding: '9px 14px', borderBottom: '1px solid var(--border)',
             background: m.active === false ? 'var(--surface2)' : 'transparent',
             opacity: m.active === false ? 0.72 : 1,
@@ -440,12 +452,15 @@ function MemberList({
               {initialsOf(m.displayName || m.email)}
             </span>
             <span style={{ minWidth: 0 }}>
-              <span style={{
-                display: 'block', fontSize: 'var(--text-md)', color: 'var(--text)',
-                fontWeight: 'var(--weight-medium)',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}>
-                {m.displayName || m.email?.split('@')[0]}
+              <span
+                title={m.displayName || m.email}
+                style={{
+                  display: 'block', fontSize: 'var(--text-md)', color: 'var(--text)',
+                  fontWeight: 'var(--weight-medium)',
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}
+              >
+                {truncate(m.displayName || m.email?.split('@')[0], 20)}
                 {m.uid === currentUid ? <span style={{ color: 'var(--text-3)' }}> (you)</span> : null}
               </span>
               {m.active === false ? (
@@ -460,16 +475,19 @@ function MemberList({
             </span>
           </span>
 
-          <span style={{
-            fontSize: 'var(--text-sm)', color: 'var(--text-2)',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          }} title={m.email}>
+          <span
+            title={m.email}
+            style={{
+              fontSize: 'var(--text-sm)', color: 'var(--text-2)', minWidth: 0,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
             {m.email}
           </span>
 
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {/* Office, for a committee member. Separate from the role because
-                an officer IS a committee member — the title adds to it. */}
+          {/* Office, in its own column. Separate from the role because an
+              officer IS a committee member — the title adds to it. */}
+          <span style={{ display: 'block', minWidth: 0 }}>
             {isMasterAdmin && m.role === ROLES.COMMITTEE && onSetTitle ? (
               <select
                 value={m.title || ''}
@@ -477,7 +495,8 @@ function MemberList({
                 onChange={(e) => onSetTitle(m, e.target.value || null)}
                 aria-label={`Office for ${m.displayName || m.email}`}
                 style={{
-                  padding: '5px 7px', fontSize: 'var(--text-sm)', fontFamily: 'inherit',
+                  width: '100%', padding: '5px 7px', fontSize: 'var(--text-sm)',
+                  fontFamily: 'inherit',
                   border: `1px solid ${m.title ? 'var(--accent)' : 'var(--border)'}`,
                   borderRadius: 'var(--radius)',
                   background: m.title ? 'var(--accent-bg)' : 'var(--surface)',
@@ -489,6 +508,10 @@ function MemberList({
                 {ALL_TITLES.map((t) => <option key={t} value={t}>{TITLE_LABELS[t]}</option>)}
               </select>
             ) : null}
+          </span>
+
+          {/* Role, in its own column. */}
+          <span style={{ display: 'block', minWidth: 0 }}>
             {isMasterAdmin ? (
               <select
                 value={m.role}
@@ -496,7 +519,8 @@ function MemberList({
                 onChange={(e) => onSetRole(m, e.target.value)}
                 aria-label={`Role for ${m.displayName || m.email}`}
                 style={{
-                  flex: 1, padding: '5px 7px', fontSize: 'var(--text-sm)', fontFamily: 'inherit',
+                  width: '100%', padding: '5px 7px', fontSize: 'var(--text-sm)',
+                  fontFamily: 'inherit',
                   border: '1px solid var(--border)', borderRadius: 'var(--radius)',
                   background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer',
                 }}
@@ -513,7 +537,10 @@ function MemberList({
             )}
           </span>
 
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+          <span style={{
+            display: 'flex', alignItems: 'center', gap: 4,
+            justifyContent: 'flex-end', flexShrink: 0,
+          }}>
             {m.role === ROLES.ADMIN && isMasterAdmin ? (
               <button
                 type="button"

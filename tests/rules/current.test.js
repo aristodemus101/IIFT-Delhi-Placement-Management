@@ -179,8 +179,13 @@ describe('roles — who may change a role', () => {
   // NOTE: self-create is intentionally open in this repo (the allowlist is
   // enforced client-side in AuthContext). Pinned here so the behaviour is
   // visible and a future change to it is deliberate.
-  it('a signed-in user CAN create their own role doc (bootstrap path)', async () => {
-    await assertSucceeds(as('fresh').doc('roles/fresh').set({ role: 'committee' }))
+  // CHANGED DELIBERATELY. This used to assert that ANY signed-in user could
+  // self-create a role doc. That was the escalation hole: the allowlist was
+  // only checked in AuthContext, which is client code. The bootstrap now has
+  // to prove the caller is on the allowlist and is claiming exactly the role
+  // the roleMap assigns.
+  it('a signed-in user canNOT self-create a role doc off the allowlist', async () => {
+    await assertFails(as('fresh').doc('roles/fresh').set({ role: 'committee' }))
   })
 
   it('but cannot create a role doc for someone else', async () => {
@@ -423,5 +428,84 @@ describe('userPrefs and the catch-all deny', () => {
     await seedRole(env, 'm1', 'admin', { isMasterAdmin: true })
     await assertFails(as('m1').doc('somethingElse/x').set({ a: 1 }))
     await assertFails(as('m1').doc('somethingElse/x').get())
+  })
+})
+
+// ── Privilege escalation (P1) ────────────────────────────────────────────────
+// `allow create: if isAuthed() && request.auth.uid == uid` let ANY signed-in
+// Google account write its own roles/{uid} as admin + master admin. The
+// allowlist lived only in AuthContext, which is client code and cannot gate a
+// direct SDK write. These pin the hole shut.
+describe('roles/{uid} self-creation cannot be used to escalate', () => {
+  it('refuses a stranger minting themselves master admin', async () => {
+    await assertFails(
+      env.authenticatedContext('attacker').firestore().doc('roles/attacker').set({
+        role: 'admin', isMasterAdmin: true, email: 'attacker@evil.com',
+      }),
+    )
+  })
+
+  it('refuses a stranger minting themselves admin', async () => {
+    await assertFails(
+      env.authenticatedContext('attacker2').firestore().doc('roles/attacker2').set({
+        role: 'admin', isMasterAdmin: false, email: 'attacker2@evil.com',
+      }),
+    )
+  })
+
+  it('refuses any role at all for an email not on the allowlist', async () => {
+    for (const role of ['admin', 'committee', 'tpo', 'faculty_coordinator']) {
+      await assertFails(
+        env.authenticatedContext(`a_${role}`).firestore().doc(`roles/a_${role}`).set({
+          role, email: `${role}@evil.com`,
+        }),
+      )
+    }
+  })
+
+  it('refuses a self-granted office', async () => {
+    await seedDoc(env, 'config/authorizedUsers', {
+      emails: ['member@iift.edu'], roleMap: { 'member@iift_edu': 'committee' },
+    })
+    await assertFails(
+      env.authenticatedContext('member', { email: 'member@iift.edu' })
+        .firestore().doc('roles/member').set({
+          role: 'committee', title: 'convener', email: 'member@iift.edu',
+        }),
+    )
+  })
+
+  it('refuses even an allow-listed user creating their own role doc', async () => {
+    // Client creation is denied OUTRIGHT — there is no safe self-create,
+    // because any version of it trusts something the client supplies.
+    // Provisioning happens in the bootstrapOwnRole callable, which runs as
+    // the Admin SDK and reads the role from config/authorizedUsers.
+    await seedDoc(env, 'config/authorizedUsers', {
+      emails: ['real@iift.edu'], roleMap: { 'real@iift_edu': 'committee' },
+    })
+    await assertFails(
+      env.authenticatedContext('realuid', { email: 'real@iift.edu' })
+        .firestore().doc('roles/realuid').set({
+          role: 'committee', isMasterAdmin: false, email: 'real@iift.edu',
+        }),
+    )
+  })
+
+  it('refuses an allow-listed user claiming a HIGHER role than assigned', async () => {
+    await seedDoc(env, 'config/authorizedUsers', {
+      emails: ['greedy@iift.edu'], roleMap: { 'greedy@iift_edu': 'committee' },
+    })
+    await assertFails(
+      env.authenticatedContext('greedyuid', { email: 'greedy@iift.edu' })
+        .firestore().doc('roles/greedyuid').set({
+          role: 'admin', isMasterAdmin: true, email: 'greedy@iift.edu',
+        }),
+    )
+  })
+
+  it('refuses writing a role doc for somebody else', async () => {
+    await assertFails(
+      env.authenticatedContext('u1').firestore().doc('roles/u2').set({ role: 'admin' }),
+    )
   })
 })

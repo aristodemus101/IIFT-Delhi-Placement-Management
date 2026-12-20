@@ -395,3 +395,75 @@ exports.deactivateMember = onCall(opts, async (request) => {
 
 // Exported for the parity tests.
 exports._internal = { ALL_ROLES, PC_ROLES, PC_OFFICER_ROLES, PC_TITLES, requiresGroup }
+
+/**
+ * First-login bootstrap.
+ *
+ * firestore.rules denies roles/{uid} creation from a client, because a
+ * self-create rule let any signed-in Google account mint itself master admin.
+ * Somebody still has to create the doc the first time an invited member signs
+ * in — this does it, as the Admin SDK, after checking the allowlist here on
+ * the server rather than trusting the caller.
+ *
+ * Deliberately NOT master-admin gated: the caller is the new member. What
+ * protects it is that the role comes from config/authorizedUsers, never from
+ * the request, and isMasterAdmin is always false. Being signed in with an
+ * allow-listed email is exactly the condition for being provisioned.
+ */
+exports.bootstrapOwnRole = onCall(opts, async (request) => {
+  const uid = request.auth && request.auth.uid
+  const email = normalizeEmail(request.auth && request.auth.token && request.auth.token.email)
+  if (!uid || !email) throw new HttpsError('unauthenticated', 'Sign in required.')
+
+  const ref = db().doc(`roles/${uid}`)
+  const existing = await ref.get()
+  if (existing.exists) {
+    const d = existing.data() || {}
+    return { status: 'exists', role: d.role, groupId: d.groupId || null }
+  }
+
+  const authSnap = await db().doc('config/authorizedUsers').get()
+  const authData = authSnap.exists ? (authSnap.data() || {}) : {}
+  const roleMap = authData.roleMap && typeof authData.roleMap === 'object' ? authData.roleMap : {}
+
+  // AuthContext and the migration both key this map by the email with dots
+  // replaced by underscores, because a Firestore field name cannot hold '.'.
+  const assigned = roleMap[email.replace(/\./g, '_')]
+  if (!assigned || !ALL_ROLES.includes(assigned)) {
+    throw new HttpsError('permission-denied', 'This account is not authorised.')
+  }
+
+  // A pending placeholder may already hold the name, group and office that
+  // were set when the person was invited; carry those over.
+  let pending = null
+  const pendingId = `pending_${email.replace(/[^a-z0-9]/g, '_')}`
+  const pendingSnap = await db().doc(`roles/${pendingId}`).get()
+  if (pendingSnap.exists) pending = pendingSnap.data() || {}
+
+  const payload = {
+    email,
+    displayName: (pending && pending.displayName)
+      || (request.auth.token && request.auth.token.name) || email.split('@')[0],
+    role: assigned,
+    groupId: (pending && pending.groupId) || null,
+    title: (pending && pending.title) || null,
+    // Never self-granted. Only a master admin sets this, via upsertMember.
+    isMasterAdmin: false,
+    active: true,
+    addedAt: FieldValue.serverTimestamp(),
+    addedBy: 'bootstrap',
+  }
+  await ref.set(payload);
+
+  // The placeholder has done its job.
+  if (pendingSnap.exists) await db().doc(`roles/${pendingId}`).delete()
+
+  await db().collection('auditLog').add({
+    type: 'iam_bootstrap',
+    description: `${email} signed in for the first time and was provisioned as ${assigned}`,
+    by: { uid, email },
+    at: FieldValue.serverTimestamp(),
+  })
+
+  return { status: 'created', role: assigned, groupId: payload.groupId }
+})

@@ -2,16 +2,27 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper: fetch the caller's role document
+    // Helper: fetch the caller's role document.
+    //
+    // hasRoleDoc() must gate every use. A signed-in user with NO role doc is
+    // a real state — it is exactly what first-login bootstrap is — and
+    // get().data on a missing document raises a null error that aborts the
+    // whole rule evaluation rather than returning false. That made a
+    // legitimate bootstrap write fail on the `update` branch even though it
+    // was a create.
+    function hasRoleDoc() {
+      return isAuthed()
+             && exists(/databases/$(database)/documents/roles/$(request.auth.uid));
+    }
     function roleData() {
       return get(/databases/$(database)/documents/roles/$(request.auth.uid)).data;
     }
 
     function isAuthed()      { return request.auth != null; }
-    function isAdmin()              { return isAuthed() && roleData().role == 'admin'; }
-    function isMasterAdmin()        { return isAuthed() && roleData().isMasterAdmin == true; }
-    function isTpo()                { return isAuthed() && roleData().role == 'tpo'; }
-    function isFacultyCoordinator() { return isAuthed() && roleData().role == 'faculty_coordinator'; }
+    function isAdmin()              { return hasRoleDoc() && roleData().role == 'admin'; }
+    function isMasterAdmin()        { return hasRoleDoc() && roleData().get('isMasterAdmin', false) == true; }
+    function isTpo()                { return hasRoleDoc() && roleData().role == 'tpo'; }
+    function isFacultyCoordinator() { return hasRoleDoc() && roleData().role == 'faculty_coordinator'; }
     // ── PC officers (docs/IAM.md §2.2) ────────────────────────────────────
     // Convener, Treasurer and Assistant to the Convener are first-class roles
     // beside 'committee'. They hold every committee permission plus the
@@ -23,24 +34,24 @@ service cloud.firestore {
     // (docs/IAM.md §2.2). The legacy officer ROLES are still accepted so an
     // older role doc keeps working, but `title` is the model going forward.
     function heldTitle() {
-      return isAuthed() && roleData().role == 'committee'
+      return hasRoleDoc() && roleData().role == 'committee'
              && roleData().get('title', '') in ['convener', 'treasurer', 'assistant_convener'];
     }
     function isOfficer() {
       return heldTitle()
-             || (isAuthed() && roleData().role in ['convener', 'treasurer', 'assistant_convener']);
+             || (hasRoleDoc() && roleData().role in ['convener', 'treasurer', 'assistant_convener']);
     }
 
     // hasRole: placement committee roles (students/pipeline data).
     // Officers are included so they see everything a committee member does.
     function hasRole() {
-      return isAuthed() && roleData().role in [
+      return hasRoleDoc() && roleData().role in [
         'admin', 'committee', 'convener', 'treasurer', 'assistant_convener'
       ];
     }
     // hasAnyRole: any recognised role (for non-sensitive shared config)
     function hasAnyRole() {
-      return isAuthed() && roleData().role in [
+      return hasRoleDoc() && roleData().role in [
         'admin', 'committee', 'convener', 'treasurer', 'assistant_convener',
         'tpo', 'faculty_coordinator'
       ];
@@ -125,13 +136,27 @@ service cloud.firestore {
     }
 
     // ── Roles ───────────────────────────────────────────────────────────────
-    // Any authenticated user can read roles (needed to check their own role).
-    // Any authenticated user can create their OWN role doc on first login.
-    //   (Bootstrap path — allowlist check on the client enforces who can reach this.)
-    // Only master admin can update/delete any role doc (role management UI).
+    // THE ESCALATION FIX.
+    //
+    // This used to be `allow create: if isAuthed() && request.auth.uid == uid`,
+    // which let ANY signed-in Google account write its own role doc as
+    // { role: 'admin', isMasterAdmin: true } with a single SDK call. The
+    // allowlist was only enforced in AuthContext — client code, which cannot
+    // gate a direct write.
+    //
+    // Client creation is now DENIED OUTRIGHT. There is no "safe" self-create:
+    // any version of it has to trust something the client supplies, and the
+    // allowlist lookup needed to check it is a cross-document read in a rule
+    // that must also stay null-safe for a user who has no role doc yet.
+    //
+    // Role docs are instead created by the IAM callables (functions/iam.js),
+    // which run as the Admin SDK: upsertMember already writes the role doc,
+    // maintains config/authorizedUsers, enforces the last-master-admin guard
+    // and audit-logs. A new member is added there BEFORE they first sign in,
+    // so the bootstrap path the old rule existed for is no longer needed.
     match /roles/{uid} {
       allow read:   if isAuthed();
-      allow create: if isAuthed() && request.auth.uid == uid;
+      allow create: if false;
       allow update: if isMasterAdmin();
       allow delete: if isMasterAdmin();
     }

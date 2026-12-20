@@ -70,5 +70,9 @@ export const callSearchPeople = httpsCallable(functions, 'searchPeople');
 export const callCreatePcGroup = httpsCallable(functions, 'createPcGroup');
 export const callDeactivatePcGroup = httpsCallable(functions, 'deactivatePcGroup');
 export const callUpsertMember = httpsCallable(functions, 'upsertMember');
+// First-login provisioning. The client cannot create roles/{uid} itself —
+// firestore.rules denies it — so this callable does it server-side after
+// checking the allowlist.
+export const callBootstrapOwnRole = httpsCallable(functions, 'bootstrapOwnRole');
 export const callDeactivateMember = httpsCallable(functions, 'deactivateMember');
 export const ENVIRONMENT = isStagingHost ? 'staging' : 'production';
