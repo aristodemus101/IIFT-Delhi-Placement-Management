@@ -17,6 +17,7 @@ import { ALL_ROLES as ROLES, ROLE_LABELS, PC_OFFICER_ROLES } from '../lib/iam'
 import { usePcGroups } from '../lib/usePcGroups'
 import TeamAccessSection from './admin/TeamAccessSection'
 import PageAccessSection from './admin/PageAccessSection'
+import FieldVisibilitySection from './admin/FieldVisibilitySection'
 import { usePermissions } from '../lib/usePermissions'
 import {
   ShieldCheck, User, AlertTriangle, Sheet, RefreshCw, ExternalLink, CheckCircle,
@@ -60,6 +61,10 @@ export default function AdminPage() {
 
   // Field visibility permissions state
   const [fieldPerms, setFieldPerms] = useState({})   // fieldKey → roles[]
+  // What is actually in Firestore, so Save can be disabled when nothing
+  // differs. Without this the button was always enabled and a reader could
+  // not tell whether they had changed anything.
+  const [savedFieldPerms, setSavedFieldPerms] = useState({})
   const [fieldPermsBusy, setFieldPermsBusy] = useState(false)
   const [fieldPermsMsg, setFieldPermsMsg] = useState('')
 
@@ -84,7 +89,7 @@ export default function AdminPage() {
   // Load field permissions config on mount
   useEffect(() => {
     getDoc(doc(db, 'config', 'rolePermissions')).then(snap => {
-      if (snap.exists()) setFieldPerms(snap.data())
+      if (snap.exists()) { setFieldPerms(snap.data()); setSavedFieldPerms(snap.data()) }
     })
   }, [])
 
@@ -162,6 +167,7 @@ export default function AdminPage() {
     setFieldPermsBusy(true); setFieldPermsMsg('')
     try {
       await setDoc(doc(db, 'config', 'rolePermissions'), fieldPerms)
+      setSavedFieldPerms(fieldPerms)
       setFieldPermsMsg('Saved.')
       setTimeout(() => setFieldPermsMsg(''), 3000)
     } catch (e) { setFieldPermsMsg('Error: ' + e.message) }
@@ -379,145 +385,17 @@ export default function AdminPage() {
             if (!window.confirm(`Remove ${m.email} from the team?`)) return
             await removeMember(m)
           }}
-          onCreateGroup={async (payload) => { await createGroup(payload) }}
+          onCreateGroup={async ({ startYear, endYear, label }) => {
+            // createGroup takes POSITIONAL args; passing the object sent the
+            // whole payload as startYear and left endYear undefined, which the
+            // callable rejected with "must be whole years".
+            await createGroup(startYear, endYear, label)
+          }}
+          onSetActive={async (m, active) => { await upsertMember({ ...m, active }) }}
           onToggleMaster={handleToggleMasterAdmin}
         />
 
 
-        {/* ── Authorized Users ──────────────────────────────────────────── */}
-        {isMasterAdmin && (
-          <div style={{ marginTop: 32 }}>
-            <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Authorized Users</h2>
-            <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
-              Only emails on this list can sign in. Add a user and select their initial role. They will get that role automatically on first sign-in.
-            </p>
-
-            {authUsersMsg && (
-              <div style={{ fontSize: 13, color: authUsersMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)', marginBottom: 12, display: 'flex', gap: 6, alignItems: 'center' }}>
-                {!authUsersMsg.startsWith('Error') && <CheckCircle size={13} />} {authUsersMsg}
-              </div>
-            )}
-
-            {/* Add new user */}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 200 }}>
-                <Mail size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-3)' }} />
-                <Input
-                  type="email"
-                  placeholder="email@iift.edu"
-                  value={newAuthEmail}
-                  onChange={e => setNewAuthEmail(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') addAuthorizedUser() }}
-                  style={{ paddingLeft: 30, width: '100%' }}
-                />
-              </div>
-              <select
-                value={newAuthRole}
-                onChange={e => setNewAuthRole(e.target.value)}
-                style={{ height: 36, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 12, background: 'var(--surface2)', color: 'var(--text)', fontSize: 13 }}
-              >
-                {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-              </select>
-              <Btn variant="primary" onClick={addAuthorizedUser} disabled={authUsersBusy || !newAuthEmail.trim()}>
-                <UserPlus size={13} /> {authUsersBusy ? 'Adding…' : 'Add User'}
-              </Btn>
-            </div>
-
-            {/* Emails list */}
-            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-              <div style={{
-                padding: '8px 14px', background: 'var(--surface2)', borderBottom: '1px solid var(--border)',
-                fontSize: 10.5, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.06em',
-                display: 'grid', gridTemplateColumns: '1fr 160px auto',
-              }}>
-                <span>Email</span>
-                <span>Role</span>
-                <span></span>
-              </div>
-              {authUsersLoading ? (
-                <div style={{ padding: 20 }}><Spinner /></div>
-              ) : authUserEmails.length === 0 ? (
-                <div style={{ padding: '20px 14px', textAlign: 'center', fontSize: 13, color: 'var(--text-3)' }}>
-                  No authorized users yet. Add emails above.
-                </div>
-              ) : (
-                authUserEmails.map((email, i) => {
-                  const isMasterAdminRow = MASTER_ADMIN_EMAILS.includes(email)
-                  const draft = draftRoles[email] || 'committee'
-                  const saved = savedRoles[email] || 'committee'
-                  const isDirty = draft !== saved
-                  const isSaving = roleSavingFor === email
-                  const justSaved = roleSavedFor === email
-                  return (
-                    <div key={email} style={{
-                      display: 'grid', gridTemplateColumns: '1fr 200px auto',
-                      padding: '8px 14px', alignItems: 'center', gap: 8,
-                      borderBottom: i < authUserEmails.length - 1 ? '1px solid var(--border)' : 'none',
-                      background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)',
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                        {isMasterAdminRow && <Crown size={11} style={{ color: 'var(--accent)', flexShrink: 0 }} title="Master Admin — cannot be edited" />}
-                        <span style={{ fontSize: 13, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email}</span>
-                      </div>
-                      {isMasterAdminRow ? (
-                        <span style={{ fontSize: 12, color: 'var(--text-3)', fontStyle: 'italic' }}>Master Admin</span>
-                      ) : (
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          <select
-                            value={draft}
-                            onChange={e => setDraftRoles(prev => ({ ...prev, [email]: e.target.value }))}
-                            disabled={isSaving}
-                            style={{ height: 30, padding: '0 8px', border: `1px solid ${isDirty ? 'var(--accent)' : 'var(--border)'}`, borderRadius: 8, background: 'var(--surface2)', color: 'var(--text)', fontSize: 12, flex: 1 }}
-                          >
-                            {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                          </select>
-                          {justSaved ? (
-                            <CheckCircle size={15} style={{ color: 'var(--green-text)', flexShrink: 0 }} />
-                          ) : isDirty ? (
-                            <Btn size="sm" variant="primary" onClick={() => saveUserRole(email)} disabled={isSaving} style={{ padding: '3px 10px', fontSize: 12, flexShrink: 0 }}>
-                              {isSaving ? '…' : 'Save'}
-                            </Btn>
-                          ) : null}
-                        </div>
-                      )}
-                      {isMasterAdminRow ? (
-                        <span style={{ width: 28 }} />
-                      ) : (
-                        <Btn size="sm" variant="ghost" onClick={() => removeAuthorizedUser(email)} disabled={authUsersBusy} title="Remove from authorized list" style={{ color: 'var(--red-text)', padding: '2px 6px' }}>
-                          <UserMinus size={13} />
-                        </Btn>
-                      )}
-                    </div>
-                  )
-                })
-              )}
-            </div>
-            <p style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 8 }}>
-              Master admin emails are always authorized regardless of this list.
-            </p>
-          </div>
-        )}
-
-        <div style={{ marginTop: 32 }}>
-          <PageAccessSection
-            pagePerms={pagePerms}
-            actionPerms={actionPerms}
-            onChangePages={(key, roles) => setPagePerms((prev) => {
-              const next = { ...prev }
-              if (roles === undefined) delete next[key]; else next[key] = roles
-              return next
-            })}
-            onChangeActions={(key, roles) => setActionPerms((prev) => {
-              const next = { ...prev }
-              if (roles === undefined) delete next[key]; else next[key] = roles
-              return next
-            })}
-            onSave={saveAccessPerms}
-            dirty={accessPermsDirty}
-            busy={accessBusy}
-            message={accessMsg}
-          />
-        </div>
 
 
         {/* ── Advanced: role-wide overrides ──────────────────────────────
@@ -538,61 +416,14 @@ export default function AdminPage() {
             Hide individual fields, such as CTC, from a role. Most teams never
             need this.
           </p>
-          {/* ── Field Visibility ───────────────────────────────────────────── */}
-          {isMasterAdmin && (
-            <div style={{ marginTop: 32 }}>
-              <h2 style={{ fontSize: 15, fontWeight: 600, margin: '0 0 4px' }}>Field Visibility</h2>
-              <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14, lineHeight: 1.6 }}>
-                Control which roles can see sensitive fields. Admins always have full access.
-              </p>
-              <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ background: 'var(--surface2)' }}>
-                      <th style={{ textAlign: 'left', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)' }}>Field</th>
-                      {ROLES.map(r => (
-                        <th key={r} style={{ textAlign: 'center', padding: '8px 14px', fontWeight: 600, fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border)', minWidth: 100 }}>
-                          {ROLE_LABELS[r]}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {CONFIGURABLE_FIELDS.map((field, i) => {
-                      const currentRoles = fieldPerms[field.key] ?? field.defaultRoles
-                      return (
-                        <tr key={field.key} style={{ borderBottom: i < CONFIGURABLE_FIELDS.length - 1 ? '1px solid var(--border)' : 'none', background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface2)' }}>
-                          <td style={{ padding: '10px 14px', fontWeight: 500 }}>{field.label}</td>
-                          {ROLES.map(r => {
-                            const checked = currentRoles.includes(r)
-                            const isAdmin = r === 'admin'
-                            return (
-                              <td key={r} style={{ textAlign: 'center', padding: '10px 14px' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={isAdmin}
-                                  title={isAdmin ? 'Admins always have access' : undefined}
-                                  onChange={() => toggleFieldRole(field.key, r, field.defaultRoles)}
-                                  style={{ width: 16, height: 16, cursor: isAdmin ? 'not-allowed' : 'pointer', accentColor: 'var(--accent)' }}
-                                />
-                              </td>
-                            )
-                          })}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
-                <Btn variant="primary" onClick={saveFieldPerms} disabled={fieldPermsBusy}>
-                  <CheckCircle size={13} /> {fieldPermsBusy ? 'Saving…' : 'Save Field Visibility'}
-                </Btn>
-                {fieldPermsMsg && <span style={{ fontSize: 13, color: fieldPermsMsg.startsWith('Error') ? 'var(--red-text)' : 'var(--green-text)' }}>{fieldPermsMsg}</span>}
-              </div>
-            </div>
-          )}
+          <FieldVisibilitySection
+            fieldPerms={fieldPerms}
+            savedFieldPerms={savedFieldPerms}
+            onChange={(key, roles) => setFieldPerms((prev) => ({ ...prev, [key]: roles }))}
+            onSave={saveFieldPerms}
+            busy={fieldPermsBusy}
+            message={fieldPermsMsg}
+          />
 
         </details>
         )}

@@ -69,9 +69,9 @@ describe('committee cards', () => {
     renderIt()
     fireEvent.click(screen.getByText('PC 2026-28'))
     expect(screen.getByText('bobba_d28@iift.edu')).toBeTruthy()
-    fireEvent.click(screen.getByText('PC 2025-27'))
+    fireEvent.click(screen.getByText('Standing roles'))
     expect(screen.queryByText('bobba_d28@iift.edu')).toBeNull()
-    expect(screen.getByText('arnav_d27@iift.edu')).toBeTruthy()
+    expect(screen.getByText('sonali@iift.edu')).toBeTruthy()
   })
 
   it('reports expansion state to assistive tech', () => {
@@ -83,19 +83,45 @@ describe('committee cards', () => {
   })
 })
 
-describe('standing roles are kept separate from committees', () => {
-  it('lists admin, tpo and faculty outside any committee', () => {
+describe('standing roles are their own card', () => {
+  it('is collapsed until clicked, like a committee', () => {
     renderIt()
-    const standing = screen.getByText('Standing roles').closest('section')
-    expect(within(standing).getByText('sonali@iift.edu')).toBeTruthy()
-    expect(within(standing).getByText('preetitak@iift.edu')).toBeTruthy()
-    expect(within(standing).getByText('divyaansh_d27@iift.edu')).toBeTruthy()
+    expect(screen.queryByText('sonali@iift.edu')).toBeNull()
+    fireEvent.click(screen.getByText('Standing roles'))
+    expect(screen.getByText('sonali@iift.edu')).toBeTruthy()
+    expect(screen.getByText('preetitak@iift.edu')).toBeTruthy()
+    expect(screen.getByText('divyaansh_d27@iift.edu')).toBeTruthy()
   })
 
-  it('does not show committee members among the standing roles', () => {
+  it('does not mix committee members in', () => {
     renderIt()
-    const standing = screen.getByText('Standing roles').closest('section')
-    expect(within(standing).queryByText('bobba_d28@iift.edu')).toBeNull()
+    fireEvent.click(screen.getByText('Standing roles'))
+    expect(screen.queryByText('bobba_d28@iift.edu')).toBeNull()
+  })
+
+  it('closes a committee when standing roles opens', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    expect(screen.getByText('bobba_d28@iift.edu')).toBeTruthy()
+    fireEvent.click(screen.getByText('Standing roles'))
+    expect(screen.queryByText('bobba_d28@iift.edu')).toBeNull()
+  })
+})
+
+describe('invited people get their own card', () => {
+  it('separates those who have never signed in', () => {
+    renderIt()
+    expect(screen.getByText('Invited')).toBeTruthy()
+    expect(screen.getByText(/1 allow-listed, not signed in yet/)).toBeTruthy()
+    // ...and they are NOT counted inside their committee.
+    fireEvent.click(screen.getByText('PC 2025-27'))
+    expect(screen.queryByText('arnav_d27@iift.edu')).toBeNull()
+  })
+
+  it('lists them when expanded', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('Invited'))
+    expect(screen.getByText('arnav_d27@iift.edu')).toBeTruthy()
   })
 })
 
@@ -166,22 +192,43 @@ describe('what a non-master is shown', () => {
 describe('safety', () => {
   it('never offers to remove yourself', () => {
     renderIt()
-    const standing = screen.getByText('Standing roles').closest('section')
-    expect(within(standing).queryByLabelText('Remove divyaansh_d27@iift.edu')).toBeNull()
-    expect(within(standing).getByLabelText('Remove sonali@iift.edu')).toBeTruthy()
+    fireEvent.click(screen.getByText('Standing roles'))
+    expect(screen.queryByLabelText('Remove divyaansh_d27@iift.edu')).toBeNull()
+    expect(screen.getByLabelText('Remove sonali@iift.edu')).toBeTruthy()
   })
 
   it('offers the master-admin toggle only on admins', () => {
     renderIt()
-    const standing = screen.getByText('Standing roles').closest('section')
-    expect(within(standing).getByLabelText(/master admin/i)).toBeTruthy()
-    expect(within(standing).queryByLabelText(/Make sonali@iift.edu master admin/)).toBeNull()
+    fireEvent.click(screen.getByText('Standing roles'))
+    expect(screen.getByLabelText(/master admin/i)).toBeTruthy()
+    expect(screen.queryByLabelText(/Make sonali@iift.edu master admin/)).toBeNull()
   })
 
   it('flags someone who has never signed in', () => {
     renderIt()
-    fireEvent.click(screen.getByText('PC 2025-27'))
+    fireEvent.click(screen.getByText('Invited'))
     expect(screen.getByText('Has not signed in yet')).toBeTruthy()
+  })
+
+  it('can suspend a member without removing them', async () => {
+    const onSetActive = vi.fn().mockResolvedValue()
+    renderIt({ onSetActive })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByLabelText('Suspend devjit_d28@iift.edu'))
+    await waitFor(() => expect(onSetActive).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'u2' }), false,
+    ))
+    window.confirm.mockRestore()
+  })
+
+  it('shows a suspended member as suspended, and offers restore', () => {
+    renderIt({
+      members: [{ uid: 's1', email: 'x@iift.edu', displayName: 'Susp', role: 'committee', groupId: 'PC2628', active: false }],
+    })
+    fireEvent.click(screen.getByText('PC 2026-28'))
+    expect(screen.getByText('Suspended — cannot sign in')).toBeTruthy()
+    expect(screen.getByLabelText('Restore x@iift.edu')).toBeTruthy()
   })
 })
 
@@ -193,7 +240,7 @@ describe('adding a member', () => {
     fireEvent.click(screen.getByText('Add member'))
     fireEvent.change(screen.getByPlaceholderText('name_d28@iift.edu'), { target: { value: 'New@IIFT.edu' } })
     fireEvent.change(screen.getByPlaceholderText('Full name'), { target: { value: 'New Person' } })
-    fireEvent.click(screen.getByText('Add to committee'))
+    fireEvent.click(screen.getByText('Add to team'))
     await waitFor(() => expect(onAddMember).toHaveBeenCalledWith(expect.objectContaining({
       email: 'new@iift.edu', displayName: 'New Person', role: 'committee', groupId: 'PC2628',
     })))
@@ -205,7 +252,7 @@ describe('adding a member', () => {
     fireEvent.click(screen.getByText('PC 2026-28'))
     fireEvent.click(screen.getByText('Add member'))
     fireEvent.change(screen.getByPlaceholderText('name_d28@iift.edu'), { target: { value: 'not-an-email' } })
-    fireEvent.click(screen.getByText('Add to committee'))
+    fireEvent.click(screen.getByText('Add to team'))
     expect(screen.getByText('Enter a valid email address.')).toBeTruthy()
     expect(onAddMember).not.toHaveBeenCalled()
   })
@@ -216,28 +263,37 @@ describe('adding a member', () => {
     fireEvent.click(screen.getByText('PC 2026-28'))
     fireEvent.click(screen.getByText('Add member'))
     fireEvent.change(screen.getByPlaceholderText('name_d28@iift.edu'), { target: { value: 'x@iift.edu' } })
-    fireEvent.click(screen.getByText('Add to committee'))
+    fireEvent.click(screen.getByText('Add to team'))
     expect(await screen.findByText('Already a member')).toBeTruthy()
   })
 })
 
 describe('creating a committee', () => {
-  it('previews the id and tenure before creating', () => {
+  it('previews the id and tenure, defaulting the end year', () => {
     renderIt()
     fireEvent.click(screen.getByText('New committee'))
-    fireEvent.change(screen.getByDisplayValue(String(new Date().getFullYear())), { target: { value: '2027' } })
+    fireEvent.change(screen.getByLabelText('Start year'), { target: { value: '2027' } })
     expect(screen.getByText('PC2729')).toBeTruthy()
-    expect(screen.getByText(/ending June 2029/)).toBeTruthy()
+    expect(screen.getByText(/ends June 2029/)).toBeTruthy()
   })
 
-  it('sends the derived id and years', async () => {
+  it('lets the end year be set independently', async () => {
     const onCreateGroup = vi.fn().mockResolvedValue()
     renderIt({ onCreateGroup })
     fireEvent.click(screen.getByText('New committee'))
-    fireEvent.change(screen.getByDisplayValue(String(new Date().getFullYear())), { target: { value: '2027' } })
+    fireEvent.change(screen.getByLabelText('Start year'), { target: { value: '2027' } })
+    fireEvent.change(screen.getByLabelText('End year'), { target: { value: '2031' } })
     fireEvent.click(screen.getByText('Create'))
     await waitFor(() => expect(onCreateGroup).toHaveBeenCalledWith({
-      groupId: 'PC2729', label: 'PC 2027-2029', startYear: 2027, endYear: 2029,
+      groupId: 'PC2731', label: 'PC 2027-2031', startYear: 2027, endYear: 2031,
     }))
+  })
+
+  it('refuses an end year that is not after the start', () => {
+    renderIt()
+    fireEvent.click(screen.getByText('New committee'))
+    fireEvent.change(screen.getByLabelText('Start year'), { target: { value: '2027' } })
+    fireEvent.change(screen.getByLabelText('End year'), { target: { value: '2026' } })
+    expect(screen.getByText('Create').disabled).toBe(true)
   })
 })

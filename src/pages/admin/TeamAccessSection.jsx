@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react'
 import {
   ChevronDown, ChevronRight, Crown, Plus, UserMinus, Users, ShieldCheck,
-  GraduationCap, Eye,
+  Ban, CircleCheck,
 } from 'lucide-react'
 import { Badge, Btn, Spinner, Modal, Input } from '../../components/UI'
 import { Toast, useToast } from '../../components/AlumUI'
@@ -31,13 +31,22 @@ const COMMITTEE_ROLE_OPTIONS = [
 
 const STANDING_ROLE_OPTIONS = [ROLES.ADMIN, ROLES.TPO, ROLES.FACULTY_COORDINATOR]
 
+// Sentinel for the standing-roles card, so one expansion state covers both it
+// and the committees — only ever one list open at a time.
+const STANDING = '__standing__'
+// People who are allow-listed but have never signed in. Worth its own card:
+// "has access but has not used it" is a real state, and burying them among
+// active members is how five PC2527 accounts went unnoticed with no role doc.
+const INVITED = '__invited__'
+
 export default function TeamAccessSection({
   groups, members, isMasterAdmin, currentUid,
   onSetRole, onAddMember, onRemoveMember, onCreateGroup, onToggleMaster,
-  busy,
+  onSetActive, busy,
 }) {
   const { toast, show, dismiss, runUndo } = useToast()
   const [expanded, setExpanded] = useState(null)
+  const masterCount = useMemo(() => members.filter((m) => m.isMasterAdmin).length, [members])
   const [addTo, setAddTo] = useState(null)
   const [newGroupOpen, setNewGroupOpen] = useState(false)
 
@@ -45,15 +54,33 @@ export default function TeamAccessSection({
     const map = {}
     for (const g of groups) map[g.groupId || g.id] = []
     const standing = []
+    const invited = []
     for (const m of members) {
+      if (m.pendingFirstLogin) { invited.push(m); continue }
       const gid = m.groupId
       // A PC role without a group is a data error, not a standing role: show it
       // in the unassigned bucket rather than silently filing it under Admin.
       if (gid && map[gid]) map[gid].push(m)
       else standing.push(m)
     }
-    return { map, standing }
+    return { map, standing, invited }
   }, [groups, members])
+
+  const setActive = useCallback(async (m) => {
+    const next = m.active === false
+    if (!next && !window.confirm(
+      `Suspend ${m.displayName || m.email}?\n\nThey keep their place on the committee and all their history, but cannot use the app until you restore them.`,
+    )) return
+    try {
+      await onSetActive(m, next)
+      show(
+        next ? `${m.displayName || m.email} restored` : `${m.displayName || m.email} suspended`,
+        () => onSetActive(m, !next),
+      )
+    } catch (e) {
+      show(e?.message || 'Could not change their access')
+    }
+  }, [onSetActive, show])
 
   const setRole = useCallback(async (m, role) => {
     const prev = m.role
@@ -75,12 +102,17 @@ export default function TeamAccessSection({
       <section>
         <SectionHead
           icon={Users}
-          title="Committees"
-          sub="A person belongs to one committee and holds a role there."
+          title="Team"
+          sub="Everyone with access, grouped. Adding a person here is what lets them sign in."
           action={isMasterAdmin ? (
-            <Btn size="sm" variant="ghost" onClick={() => setNewGroupOpen(true)}>
-              <Plus size={13} /> New committee
-            </Btn>
+            <span style={{ display: 'flex', gap: 6 }}>
+              <Btn size="sm" onClick={() => setAddTo('__choose__')}>
+                <Plus size={13} /> Add person
+              </Btn>
+              <Btn size="sm" variant="ghost" onClick={() => setNewGroupOpen(true)}>
+                <Plus size={13} /> New committee
+              </Btn>
+            </span>
           ) : null}
         />
 
@@ -148,10 +180,119 @@ export default function TeamAccessSection({
               </button>
             )
           })}
+          {/* Standing roles as a peer card: Admins, TPOs and Faculty are not
+              in a committee, but they are still a group of people you manage
+              the same way, so they read as one more card rather than a
+              differently-shaped section. */}
+          <button
+            type="button"
+            onClick={() => setExpanded(expanded === STANDING ? null : STANDING)}
+            aria-expanded={expanded === STANDING}
+            style={{
+              textAlign: 'left', padding: '12px 14px', cursor: 'pointer',
+              fontFamily: 'inherit',
+              border: `1px solid ${expanded === STANDING ? 'var(--accent)' : 'var(--border)'}`,
+              borderRadius: 'var(--radius)',
+              background: expanded === STANDING ? 'var(--accent-bg)' : 'var(--surface)',
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+              {expanded === STANDING
+                ? <ChevronDown size={14} aria-hidden="true" />
+                : <ChevronRight size={14} aria-hidden="true" />}
+              <strong style={{ flex: 1, fontSize: 'var(--text-md)', color: 'var(--text)' }}>
+                Standing roles
+              </strong>
+              <ShieldCheck size={13} aria-hidden="true" style={{ color: 'var(--text-3)' }} />
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+              {byGroup.standing.slice(0, 8).map((m, i) => (
+                <span
+                  key={m.uid}
+                  aria-hidden="true"
+                  title={m.displayName || m.email}
+                  style={{
+                    width: 22, height: 22, borderRadius: 999, marginLeft: i ? -5 : 0,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    background: m.isMasterAdmin ? 'var(--amber-bg)' : 'var(--surface2)',
+                    color: m.isMasterAdmin ? 'var(--amber-text)' : 'var(--text-2)',
+                    border: '1.5px solid var(--surface)',
+                    fontSize: 8.5, fontWeight: 'var(--weight-bold)',
+                  }}
+                >
+                  {initialsOf(m.displayName || m.email)}
+                </span>
+              ))}
+              {byGroup.standing.length > 8 ? (
+                <span style={{ marginLeft: 4, fontSize: 'var(--text-xs)', color: 'var(--text-3)' }}>
+                  +{byGroup.standing.length - 8}
+                </span>
+              ) : null}
+            </span>
+            <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-3)' }}>
+              {byGroup.standing.length} outside any committee
+              {masterCount ? ` · ${masterCount} master admin${masterCount === 1 ? '' : 's'}` : ''}
+            </span>
+          </button>
+
+          {byGroup.invited.length ? (
+            <button
+              type="button"
+              onClick={() => setExpanded(expanded === INVITED ? null : INVITED)}
+              aria-expanded={expanded === INVITED}
+              style={{
+                textAlign: 'left', padding: '12px 14px', cursor: 'pointer',
+                fontFamily: 'inherit',
+                border: `1px solid ${expanded === INVITED ? 'var(--accent)' : 'var(--amber-border)'}`,
+                borderRadius: 'var(--radius)',
+                background: expanded === INVITED ? 'var(--accent-bg)' : 'var(--amber-bg)',
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+                {expanded === INVITED
+                  ? <ChevronDown size={14} aria-hidden="true" />
+                  : <ChevronRight size={14} aria-hidden="true" />}
+                <strong style={{ flex: 1, fontSize: 'var(--text-md)', color: 'var(--text)' }}>
+                  Invited
+                </strong>
+              </span>
+              <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-3)', marginTop: 20 }}>
+                {byGroup.invited.length} allow-listed, not signed in yet
+              </span>
+            </button>
+          ) : null}
         </div>
 
-        {/* Expanded committee, in place — no modal, no route change. */}
-        {expanded ? (
+        {/* Expanded group, in place — no modal, no route change. */}
+        {expanded === INVITED ? (
+          <MemberList
+            title="Invited — not signed in yet"
+            members={byGroup.invited}
+            roleOptions={[...COMMITTEE_ROLE_OPTIONS, ...STANDING_ROLE_OPTIONS]}
+            isMasterAdmin={isMasterAdmin}
+            currentUid={currentUid}
+            busy={busy}
+            onSetRole={setRole}
+            onRemove={onRemoveMember}
+            onToggleMaster={onToggleMaster}
+            onSetActive={setActive}
+          />
+        ) : null}
+        {expanded === STANDING ? (
+          <MemberList
+            title="Standing roles"
+            members={byGroup.standing}
+            roleOptions={STANDING_ROLE_OPTIONS}
+            isMasterAdmin={isMasterAdmin}
+            currentUid={currentUid}
+            busy={busy}
+            onSetRole={setRole}
+            onRemove={onRemoveMember}
+            onToggleMaster={onToggleMaster}
+            onSetActive={setActive}
+          />
+        ) : null}
+        {expanded && expanded !== STANDING ? (
           <MemberList
             title={(groups.find((g) => (g.groupId || g.id) === expanded)?.label) || expanded}
             members={byGroup.map[expanded] || []}
@@ -162,39 +303,27 @@ export default function TeamAccessSection({
             onSetRole={setRole}
             onRemove={onRemoveMember}
             onToggleMaster={onToggleMaster}
+            onSetActive={setActive}
             onAdd={() => setAddTo(expanded)}
           />
         ) : null}
       </section>
 
-      {/* ── Standing roles ──────────────────────────────────────────────── */}
-      <section>
-        <SectionHead
-          icon={ShieldCheck}
-          title="Standing roles"
-          sub="Admins, TPOs and Faculty Incharges sit outside any committee."
-        />
-        <MemberList
-          members={byGroup.standing}
-          roleOptions={STANDING_ROLE_OPTIONS}
-          isMasterAdmin={isMasterAdmin}
-          currentUid={currentUid}
-          busy={busy}
-          onSetRole={setRole}
-          onRemove={onRemoveMember}
-          onToggleMaster={onToggleMaster}
-          bare
-        />
-      </section>
+
 
       {addTo ? (
-        <AddMemberModal
-          groupId={addTo}
+        <AddPersonModal
+          groups={groups.filter((g) => g.active !== false)}
+          fixedGroupId={addTo === '__choose__' ? null : addTo}
           onClose={() => setAddTo(null)}
           onAdd={async (payload) => {
-            await onAddMember({ ...payload, groupId: addTo })
+            await onAddMember(payload)
             setAddTo(null)
-            show(`${payload.email} added`)
+            show(
+              payload.groupId
+                ? `${payload.email} added to ${payload.groupId}`
+                : `${payload.email} added as ${ROLE_LABELS[payload.role] || payload.role}`,
+            )
           }}
         />
       ) : null}
@@ -234,7 +363,7 @@ function SectionHead({ icon: Icon, title, sub, action }) {
 
 function MemberList({
   title, members, roleOptions, isMasterAdmin, currentUid, busy,
-  onSetRole, onRemove, onToggleMaster, onAdd, bare,
+  onSetRole, onRemove, onToggleMaster, onSetActive, onAdd, bare,
 }) {
   const sorted = useMemo(() => {
     const rank = (r) => {
@@ -279,6 +408,8 @@ function MemberList({
             display: 'grid', gridTemplateColumns: 'minmax(160px,1.4fr) minmax(170px,1.6fr) 210px auto',
             alignItems: 'center', gap: 12,
             padding: '9px 14px', borderBottom: '1px solid var(--border)',
+            background: m.active === false ? 'var(--surface2)' : 'transparent',
+            opacity: m.active === false ? 0.72 : 1,
           }}
         >
           <span style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
@@ -300,7 +431,11 @@ function MemberList({
                 {m.displayName || m.email?.split('@')[0]}
                 {m.uid === currentUid ? <span style={{ color: 'var(--text-3)' }}> (you)</span> : null}
               </span>
-              {m.pendingFirstLogin ? (
+              {m.active === false ? (
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--red-text)' }}>
+                  Suspended — cannot sign in
+                </span>
+              ) : m.pendingFirstLogin ? (
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--amber-text)' }}>
                   Has not signed in yet
                 </span>
@@ -359,6 +494,26 @@ function MemberList({
                 <Crown size={12} aria-hidden="true" />
               </button>
             ) : null}
+            {isMasterAdmin && m.uid !== currentUid && onSetActive ? (
+              <button
+                type="button"
+                onClick={() => onSetActive(m)}
+                disabled={busy}
+                title={m.active === false ? 'Restore access' : 'Suspend access'}
+                aria-label={`${m.active === false ? 'Restore' : 'Suspend'} ${m.email}`}
+                aria-pressed={m.active === false}
+                style={{
+                  display: 'flex', padding: 4, borderRadius: 5, cursor: 'pointer',
+                  border: `1px solid ${m.active === false ? 'var(--green-border)' : 'var(--border)'}`,
+                  background: m.active === false ? 'var(--green-bg)' : 'var(--surface)',
+                  color: m.active === false ? 'var(--green-text)' : 'var(--text-3)',
+                }}
+              >
+                {m.active === false
+                  ? <CircleCheck size={12} aria-hidden="true" />
+                  : <Ban size={12} aria-hidden="true" />}
+              </button>
+            ) : null}
             {isMasterAdmin && m.uid !== currentUid ? (
               <button
                 type="button"
@@ -382,23 +537,48 @@ function MemberList({
   )
 }
 
-function AddMemberModal({ groupId, onClose, onAdd }) {
+/**
+ * Add one person, anywhere.
+ *
+ * Replaces two separate dialogs (committee "Add member" and the standalone
+ * "Add User" on the old Authorized Users list). Where someone goes is a field,
+ * not a different screen — and because upsertMember maintains
+ * config/authorizedUsers itself, adding them here IS what lets them sign in.
+ */
+function AddPersonModal({ groups, fixedGroupId, onClose, onAdd }) {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [role, setRole] = useState(ROLES.COMMITTEE)
+  const [groupId, setGroupId] = useState(fixedGroupId || groups[0]?.groupId || groups[0]?.id || '')
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
+
+  const needsGroup = PC_ROLES.includes(role)
 
   const submit = async () => {
     const e = email.trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { setErr('Enter a valid email address.'); return }
+    if (needsGroup && !groupId) { setErr('Choose a committee for this role.'); return }
     setSaving(true); setErr('')
-    try { await onAdd({ email: e, displayName: name.trim() || e.split('@')[0], role }) }
-    catch (ex) { setErr(ex?.message || 'Could not add them.'); setSaving(false) }
+    try {
+      await onAdd({
+        email: e,
+        displayName: name.trim() || e.split('@')[0],
+        role,
+        // A standing role must NOT carry a groupId — the callable rejects it.
+        ...(needsGroup ? { groupId } : {}),
+      })
+    } catch (ex) { setErr(ex?.message || 'Could not add them.'); setSaving(false) }
+  }
+
+  const field = {
+    width: '100%', marginTop: 4, padding: '7px 9px', fontSize: 'var(--text-md)',
+    fontFamily: 'inherit', border: '1px solid var(--border)',
+    borderRadius: 'var(--radius)', background: 'var(--surface)', color: 'var(--text)',
   }
 
   return (
-    <Modal open onClose={onClose} title={`Add a member to ${groupId}`} width={420}>
+    <Modal open onClose={onClose} title="Add a person" width={430}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
           Email
@@ -412,24 +592,43 @@ function AddMemberModal({ groupId, onClose, onAdd }) {
         </label>
         <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
           Role
-          <select value={role} onChange={(e) => setRole(e.target.value)}
-            style={{
-              width: '100%', marginTop: 4, padding: '7px 9px', fontSize: 'var(--text-md)',
-              fontFamily: 'inherit', border: '1px solid var(--border)',
-              borderRadius: 'var(--radius)', background: 'var(--surface)', color: 'var(--text)',
-            }}>
-            {COMMITTEE_ROLE_OPTIONS.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          <select value={role} onChange={(e) => setRole(e.target.value)} style={field}>
+            <optgroup label="In a committee">
+              {COMMITTEE_ROLE_OPTIONS.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+            </optgroup>
+            <optgroup label="Standing role">
+              {STANDING_ROLE_OPTIONS.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+            </optgroup>
           </select>
         </label>
+        {needsGroup ? (
+          <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
+            Committee
+            <select
+              value={groupId}
+              onChange={(e) => setGroupId(e.target.value)}
+              disabled={!!fixedGroupId}
+              style={{ ...field, cursor: fixedGroupId ? 'not-allowed' : 'pointer' }}
+            >
+              {groups.map((g) => (
+                <option key={g.groupId || g.id} value={g.groupId || g.id}>{g.label || g.groupId || g.id}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--text-3)' }}>
+            Admins, TPOs and Faculty Incharges sit outside any committee.
+          </p>
+        )}
         <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--text-3)', lineHeight: 'var(--leading-normal)' }}>
-          They are added to the allowlist straight away and pick up this role the
-          first time they sign in with Google.
+          They are allow-listed straight away and pick up this role the first
+          time they sign in with Google.
         </p>
         {err ? <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--red-text)' }}>{err}</p> : null}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
           <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
           <Btn onClick={submit} disabled={saving || !email.trim()}>
-            {saving ? 'Adding…' : 'Add to committee'}
+            {saving ? 'Adding…' : 'Add to team'}
           </Btn>
         </div>
       </div>
@@ -440,39 +639,64 @@ function AddMemberModal({ groupId, onClose, onAdd }) {
 function NewGroupModal({ onClose, onCreate }) {
   const thisYear = new Date().getFullYear()
   const [start, setStart] = useState(String(thisYear))
+  // End year is editable. It defaults to start + 2 (the usual tenure) but a
+  // committee is not always two years, and the previous version offered no
+  // way to say otherwise.
+  const [end, setEnd] = useState(String(thisYear + 2))
+  const [touchedEnd, setTouchedEnd] = useState(false)
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
-  const end = Number(start) + 2
+
+  const setStartYear = (v) => {
+    setStart(v)
+    const n = Number(v)
+    if (!touchedEnd && Number.isInteger(n) && v.length === 4) setEnd(String(n + 2))
+  }
+
+  const s = Number(start)
+  const e = Number(end)
+  const valid = Number.isInteger(s) && Number.isInteger(e)
+    && s >= 2000 && s <= 2100 && e > s && e - s <= 5
+  const groupId = valid ? `PC${String(s).slice(-2)}${String(e).slice(-2)}` : null
 
   const submit = async () => {
-    const s = Number(start)
     if (!Number.isInteger(s) || s < 2000 || s > 2100) { setErr('Enter a valid start year.'); return }
+    if (!Number.isInteger(e) || e <= s) { setErr('The end year must be after the start year.'); return }
+    if (e - s > 5) { setErr('A committee can run for at most five years.'); return }
     setSaving(true); setErr('')
     try {
-      await onCreate({
-        groupId: `PC${String(s).slice(-2)}${String(end).slice(-2)}`,
-        label: `PC ${s}-${end}`, startYear: s, endYear: end,
-      })
+      await onCreate({ groupId, label: `PC ${s}-${e}`, startYear: s, endYear: e })
     } catch (ex) { setErr(ex?.message || 'Could not create it.'); setSaving(false) }
   }
 
+  const yearField = { width: '100%', marginTop: 4 }
+
   return (
-    <Modal open onClose={onClose} title="New committee" width={380}>
+    <Modal open onClose={onClose} title="New committee" width={400}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
-          Start year
-          <Input value={start} inputMode="numeric"
-            onChange={(e) => setStart(e.target.value.replace(/\D/g, '').slice(0, 4))}
-            style={{ width: '100%', marginTop: 4 }} />
-        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
+            Start year
+            <Input value={start} inputMode="numeric" aria-label="Start year"
+              onChange={(ev) => setStartYear(ev.target.value.replace(/\D/g, '').slice(0, 4))}
+              style={yearField} />
+          </label>
+          <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
+            End year
+            <Input value={end} inputMode="numeric" aria-label="End year"
+              onChange={(ev) => { setTouchedEnd(true); setEnd(ev.target.value.replace(/\D/g, '').slice(0, 4)) }}
+              style={yearField} />
+          </label>
+        </div>
         <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>
-          Creates <strong>PC{String(Number(start) || 0).slice(-2)}{String(end).slice(-2)}</strong> —
-          a two-year committee ending June {end}.
+          {valid
+            ? <>Creates <strong>{groupId}</strong> — tenure ends June {e}.</>
+            : 'Enter a start year and an end year after it.'}
         </p>
         {err ? <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--red-text)' }}>{err}</p> : null}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
           <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
-          <Btn onClick={submit} disabled={saving}>Create</Btn>
+          <Btn onClick={submit} disabled={saving || !valid}>Create</Btn>
         </div>
       </div>
     </Modal>
