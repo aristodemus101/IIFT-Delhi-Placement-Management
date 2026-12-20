@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react'
-import { collection, query, orderBy, where, onSnapshot, doc } from 'firebase/firestore'
+import {
+  collection, query, orderBy, where, onSnapshot, doc,
+  writeBatch, serverTimestamp,
+} from 'firebase/firestore'
 import { db, auth, callEnrichContacts, callSearchPeople } from './firebase'
 import { useLiveCollection } from './firestoreCache'
 
@@ -101,4 +104,41 @@ export async function enrichContacts({ urls, apolloIds, wantPhone }) {
 export async function searchPeople({ titles, company, page }) {
   const res = await callSearchPeople({ titles, company, page })
   return res.data
+}
+
+/**
+ * Mark (or clear) the primary SPOC for a company.
+ *
+ * ONE primary per company. Marking a new one clears the previous in the same
+ * batch, so the invariant cannot drift into two — which it would, quickly, if
+ * clearing were left to the caller.
+ *
+ * The write touches only the three SPOC fields: firestore.rules refuses a
+ * write that mixes them with contact details, so a mark can never launder a
+ * phone-number change.
+ */
+export async function setPrimarySpoc(contact, makePrimary, allContacts = []) {
+  const uid = auth.currentUser?.uid || null
+  const batch = writeBatch(db)
+  const now = serverTimestamp()
+
+  if (makePrimary) {
+    const company = String(contact.company || '').trim().toLowerCase()
+    // Demote whoever currently holds it for this company.
+    for (const c of allContacts) {
+      if (c.id === contact.id) continue
+      if (!c.isPrimarySpoc) continue
+      if (String(c.company || '').trim().toLowerCase() !== company) continue
+      batch.update(doc(db, 'outreachContacts', c.id), {
+        isPrimarySpoc: false, spocMarkedBy: uid, spocMarkedAt: now,
+      })
+    }
+  }
+
+  batch.update(doc(db, 'outreachContacts', contact.id), {
+    isPrimarySpoc: !!makePrimary,
+    spocMarkedBy: uid,
+    spocMarkedAt: now,
+  })
+  await batch.commit()
 }

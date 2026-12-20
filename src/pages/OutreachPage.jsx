@@ -1,12 +1,20 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react'
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { PageHeader, Btn, Badge, Spinner, Modal } from '../components/UI'
 import { usePermissions } from '../lib/usePermissions'
-import { useOutreachContacts, useApolloUsage, enrichContacts, searchPeople, todayKeyIST } from '../lib/useOutreach'
-import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users } from 'lucide-react'
+import { useAuth } from '../lib/AuthContext'
+import {
+  useOutreachContacts, useApolloUsage, enrichContacts, searchPeople,
+  todayKeyIST, setPrimarySpoc,
+} from '../lib/useOutreach'
+import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users, Star } from 'lucide-react'
 import { exportToExcel } from '../lib/csv'
 import { groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow } from '../lib/outreachStats'
 
-const DAILY_PHONE_BUDGET = 250 // mirror of the server-side cap, for display only
+// Mirrors of the server-side caps, for display only. The server is
+// authoritative (functions/apolloLimits.js) — these just let the UI stop
+// someone before they submit something that would be refused.
+const DAILY_PHONE_BUDGET = 500      // account-wide, per day
+const DAILY_PHONE_PER_USER = 25     // per person, per day
 
 const CONFIDENCE_COLOR = { high: 'green', medium: 'amber', low: 'gray', none: 'red' }
 
@@ -17,6 +25,7 @@ function parseUrls(text) {
 export default function OutreachPage() {
   const { canDo } = usePermissions()
   const canEnrich = canDo('enrichContacts')
+  const { user } = useAuth()
   const { contacts, loading } = useOutreachContacts()
   const usage = useApolloUsage()
 
@@ -29,6 +38,7 @@ export default function OutreachPage() {
   const [error, setError] = useState('')
   const [copiedId, setCopiedId] = useState(null)
   const [search, setSearch] = useState('')
+  const [spocOnly, setSpocOnly] = useState(false)
   const [view, setView] = useState('contacts') // 'contacts' | 'company'
   const [expandedCompany, setExpandedCompany] = useState(null)
   const [showExtractorTally, setShowExtractorTally] = useState(false)
@@ -54,17 +64,40 @@ export default function OutreachPage() {
   const phonesCommittedToday = Math.max(phonesUsedToday, phonesRequestedToday)
   const phonesRemaining = Math.max(0, DAILY_PHONE_BUDGET - phonesCommittedToday)
 
-  const worstCaseCredits = uniqueCount + (wantPhone ? Math.min(uniqueCount, phonesRemaining) * 8 : 0)
+  // Your OWN allowance for today. The account pool is shared; this is not.
+  // Shown separately so "no reveals left" says whose limit was reached.
+  const myUid = user?.uid || ''
+  const myPhonesToday = usage?.phoneByUserDay?.[todayKeyIST()]?.[myUid] || 0
+  const myPhonesRemaining = Math.max(0, DAILY_PHONE_PER_USER - myPhonesToday)
+  // Whichever runs out first is the real limit.
+  const effectiveRemaining = Math.min(phonesRemaining, myPhonesRemaining)
+
+  const worstCaseCredits = uniqueCount + (wantPhone ? Math.min(uniqueCount, effectiveRemaining) * 8 : 0)
 
   const filteredContacts = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return contacts
-    return contacts.filter(c =>
+    // The SPOC tab IS the filter — showing an unfiltered list under a tab
+    // called "Primary SPOCs" would be a lie.
+    const base = (spocOnly || view === 'spoc')
+      ? contacts.filter(c => c.isPrimarySpoc)
+      : contacts
+    if (!q) return base
+    return base.filter(c =>
       (c.name || '').toLowerCase().includes(q) ||
       (c.company || '').toLowerCase().includes(q) ||
       (c.email || '').toLowerCase().includes(q)
     )
-  }, [contacts, search])
+  }, [contacts, search, spocOnly, view])
+
+  const spocCount = useMemo(() => contacts.filter(c => c.isPrimarySpoc).length, [contacts])
+
+  const markSpoc = useCallback(async (contact, makePrimary) => {
+    try {
+      await setPrimarySpoc(contact, makePrimary, contacts)
+    } catch (e) {
+      setError(e?.message || 'Could not update the primary SPOC.')
+    }
+  }, [contacts])
 
   // Company grouping + per-extractor tally (respect the active search filter).
   const companyGroups = useMemo(() => groupByCompany(filteredContacts), [filteredContacts])
@@ -169,8 +202,11 @@ export default function OutreachPage() {
         <Badge color="blue">{contacts.length} contacts</Badge>
         <Badge color="gray">{usage?.emailCreditsLifetime || 0} email credits (lifetime)</Badge>
         <Badge color="gray">{usage?.phoneCreditsLifetime || 0} phone credits (lifetime)</Badge>
-        <Badge color={phonesRemaining > 20 ? 'green' : phonesRemaining > 0 ? 'amber' : 'red'}>
-          {phonesRemaining}/{DAILY_PHONE_BUDGET} phone reveals left today
+        <Badge color={myPhonesRemaining > 5 ? 'green' : myPhonesRemaining > 0 ? 'amber' : 'red'}>
+          {myPhonesRemaining}/{DAILY_PHONE_PER_USER} your phone reveals left today
+        </Badge>
+        <Badge color={phonesRemaining > 50 ? 'gray' : phonesRemaining > 0 ? 'amber' : 'red'}>
+          {phonesRemaining}/{DAILY_PHONE_BUDGET} left account-wide
         </Badge>
         <div style={{ marginLeft: 'auto' }}>
           <Btn size="sm" variant="ghost" onClick={exportContacts} disabled={!contacts.length} title={contacts.length ? 'Export all contacts to Excel' : 'No contacts to export'}>
@@ -256,7 +292,19 @@ export default function OutreachPage() {
                   : `${uniqueCount} unique URL${uniqueCount === 1 ? '' : 's'} detected`}
               </span>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', color: 'var(--text-2)' }}>
-                <input type="checkbox" checked={wantPhone} onChange={e => setWantPhone(e.target.checked)} disabled={phonesRemaining === 0} />
+                <input
+                  type="checkbox"
+                  checked={wantPhone}
+                  onChange={e => setWantPhone(e.target.checked)}
+                  disabled={effectiveRemaining === 0}
+                  title={
+                    myPhonesRemaining === 0
+                      ? `You have used all ${DAILY_PHONE_PER_USER} of your phone reveals for today.`
+                      : phonesRemaining === 0
+                        ? 'The account-wide phone budget for today is used up.'
+                        : undefined
+                  }
+                />
                 Also reveal phone numbers (8 credits each, arrives async)
                 {phonesRemaining === 0 && <span style={{ color: 'var(--red-text)', fontSize: 11 }}>— daily budget reached</span>}
               </label>
@@ -365,6 +413,9 @@ export default function OutreachPage() {
               <button onClick={() => setView('company')} style={{ ...modePill, ...(view === 'company' ? modePillActive : {}) }}>
                 <Building2 size={13} /> By company
               </button>
+              <button onClick={() => setView('spoc')} style={{ ...modePill, ...(view === 'spoc' ? modePillActive : {}) }}>
+                <Star size={13} /> Primary SPOCs{spocCount ? ` · ${spocCount}` : ''}
+              </button>
             </div>
             <input
               value={search}
@@ -372,6 +423,26 @@ export default function OutreachPage() {
               placeholder="Search by name, company, or email…"
               style={{ flex: '1 1 220px', maxWidth: 360, padding: '8px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 13, boxSizing: 'border-box' }}
             />
+            {spocCount > 0 && view !== 'spoc' ? (
+              <button
+                type="button"
+                onClick={() => setSpocOnly(v => !v)}
+                aria-pressed={spocOnly}
+                title="Show only the primary contact for each company"
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  padding: '6px 11px', fontSize: 12.5, fontFamily: 'var(--font-sans)',
+                  fontWeight: spocOnly ? 700 : 500, whiteSpace: 'nowrap',
+                  border: `1px solid ${spocOnly ? 'var(--accent)' : 'var(--border)'}`,
+                  borderRadius: 999, cursor: 'pointer',
+                  background: spocOnly ? 'var(--accent-bg)' : 'var(--surface)',
+                  color: spocOnly ? 'var(--accent-text)' : 'var(--text-2)',
+                }}
+              >
+                <Star size={12} fill={spocOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+                Primary SPOCs only
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -405,14 +476,35 @@ export default function OutreachPage() {
           <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-3)', fontSize: 14 }}>
             {contacts.length === 0 ? 'No enriched contacts yet.' : 'No contacts match your search.'}
           </div>
-        ) : view === 'contacts' ? (
+        ) : view === 'spoc' && spocCount === 0 ? (
+          <div style={{
+            display: 'flex', flexDirection: 'column', alignItems: 'center',
+            justifyContent: 'center', gap: 10, padding: '56px 24px', textAlign: 'center',
+          }}>
+            <Star size={24} aria-hidden="true" style={{ color: 'var(--text-3)' }} />
+            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text)' }}>
+              No primary contacts yet
+            </div>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-2)', maxWidth: 380, lineHeight: 1.6 }}>
+              Star a contact on the All contacts tab to mark them as the person
+              the committee deals with at that company. One per company.
+            </p>
+          </div>
+        ) : view === 'contacts' || view === 'spoc' ? (
           <>
             <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
               Showing {(contactPage - 1) * CONTACTS_PER_PAGE + 1}–{Math.min(contactPage * CONTACTS_PER_PAGE, filteredContacts.length)} of {filteredContacts.length}
             </div>
             <div key={contactPage} className="outreach-page-fade" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))', gap: 14 }}>
               {pagedContacts.map(c => (
-                <ContactCard key={c.id} c={c} copiedKey={copiedId} onCopy={copyText} />
+                <ContactCard
+                  key={c.id}
+                  c={c}
+                  copiedKey={copiedId}
+                  onCopy={copyText}
+                  onMarkSpoc={markSpoc}
+                  canMark={canEnrich}
+                />
               ))}
             </div>
             {contactTotalPages > 1 && (
@@ -464,7 +556,14 @@ export default function OutreachPage() {
                     {open && (
                       <div style={{ borderTop: '1px solid var(--border)', padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))', gap: 14, background: 'var(--surface2)' }}>
                         {g.contacts.map(c => (
-                          <ContactCard key={c.id} c={c} copiedKey={copiedId} onCopy={copyText} />
+                          <ContactCard
+                  key={c.id}
+                  c={c}
+                  copiedKey={copiedId}
+                  onCopy={copyText}
+                  onMarkSpoc={markSpoc}
+                  canMark={canEnrich}
+                />
                         ))}
                       </div>
                     )}
@@ -519,20 +618,54 @@ function buildContactText(c) {
   return lines.join('\n')
 }
 
-function ContactCard({ c, copiedKey, onCopy }) {
+function ContactCard({ c, copiedKey, onCopy, onMarkSpoc, canMark }) {
   const initials = (c.name || '?').split(/\s+/).map(w => w[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()
   const confColor = CONFIDENCE_COLOR[c.matchConfidence] || 'gray'
   const allKey = `all:${c.id}`
   const emailKey = `email:${c.id}`
 
   return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{
+      // A primary SPOC gets an accent rule and a tinted edge, NOT a full-row
+      // wash: a filled background reads as a warning, which is how
+      // do-not-contact is shown elsewhere.
+      border: '1px solid var(--border)',
+      borderLeft: c.isPrimarySpoc ? '3px solid var(--accent)' : '1px solid var(--border)',
+      borderRadius: 'var(--radius)',
+      background: c.isPrimarySpoc ? 'var(--accent-bg)' : 'var(--surface)',
+      padding: 14, display: 'flex', flexDirection: 'column', gap: 10,
+    }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
         <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--accent-bg)', color: 'var(--accent-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, flexShrink: 0 }}>
           {initials}
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name || 'Unnamed'}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {c.name || 'Unnamed'}
+            </span>
+            {canMark ? (
+              <button
+                type="button"
+                onClick={() => onMarkSpoc(c, !c.isPrimarySpoc)}
+                aria-pressed={!!c.isPrimarySpoc}
+                title={c.isPrimarySpoc
+                  ? `Remove as primary contact for ${c.company || 'this company'}`
+                  : `Make primary contact for ${c.company || 'this company'}`}
+                aria-label={c.isPrimarySpoc ? 'Remove as primary SPOC' : 'Mark as primary SPOC'}
+                style={{
+                  display: 'flex', padding: 2, border: 'none', background: 'transparent',
+                  cursor: 'pointer', flexShrink: 0,
+                  color: c.isPrimarySpoc ? 'var(--amber-text)' : 'var(--text-3)',
+                }}
+              >
+                <Star size={14} fill={c.isPrimarySpoc ? 'currentColor' : 'none'} aria-hidden="true" />
+              </button>
+            ) : c.isPrimarySpoc ? (
+              <Star size={13} fill="currentColor" aria-hidden="true"
+                style={{ color: 'var(--amber-text)', flexShrink: 0 }} />
+            ) : null}
+          </div>
           {c.title && (
             <div style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {c.title}

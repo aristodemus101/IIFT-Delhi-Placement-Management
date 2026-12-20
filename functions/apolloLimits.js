@@ -4,7 +4,11 @@
 const MAX_PEOPLE_PER_CALL = 50
 const MAX_PHONE_REVEALS_PER_CALL = 25
 const MAX_APOLLO_CALLS_PER_HOUR = 600
-const DEFAULT_DAILY_PHONE_BUDGET = 250 // account-wide, across all users
+const DEFAULT_DAILY_PHONE_BUDGET = 500 // account-wide, across all users
+// Per PERSON, per day. The per-call cap above is not a daily cap: without
+// this one user could submit four calls of 25 and take 100 of the shared
+// pool before anyone else started.
+const DEFAULT_DAILY_PHONE_PER_USER = 25
 
 // Normalise a LinkedIn URL for de-duplication: lowercase, strip protocol,
 // strip trailing slash, strip query/hash, strip leading www.
@@ -74,6 +78,28 @@ function checkDailyPhoneBudget(usedToday, requestedPhone, dailyBudget = DEFAULT_
     ok: false,
     allowedPhone: remaining,
     error: `Daily phone-reveal budget nearly exhausted: only ${remaining} of ${dailyBudget} left today. Submit ${remaining} or fewer phone reveals, or enrich email-only.`,
+  }
+}
+
+// Check ONE PERSON's daily phone-reveal allowance. Mirrors
+// checkDailyPhoneBudget, but the message names the personal limit — someone
+// at their own cap should not be told the shared pool is exhausted.
+function checkPerUserPhoneBudget(usedTodayByUser, requestedPhone, perUserLimit = DEFAULT_DAILY_PHONE_PER_USER) {
+  const remaining = Math.max(0, perUserLimit - (usedTodayByUser || 0))
+  if (requestedPhone <= remaining) {
+    return { ok: true, allowedPhone: requestedPhone }
+  }
+  if (remaining === 0) {
+    return {
+      ok: false,
+      allowedPhone: 0,
+      error: `You have used all ${perUserLimit} of your phone reveals for today. The limit resets tomorrow — or enrich email-only.`,
+    }
+  }
+  return {
+    ok: false,
+    allowedPhone: remaining,
+    error: `You have ${remaining} of your ${perUserLimit} daily phone reveals left. Submit ${remaining} or fewer, or enrich email-only.`,
   }
 }
 
@@ -150,11 +176,13 @@ module.exports = {
   MAX_PHONE_REVEALS_PER_CALL,
   MAX_APOLLO_CALLS_PER_HOUR,
   DEFAULT_DAILY_PHONE_BUDGET,
+  DEFAULT_DAILY_PHONE_PER_USER,
   normalizeLinkedinUrl,
   looksLikeLinkedinUrl,
   dedupeAndValidate,
   checkPerCallCaps,
   checkDailyPhoneBudget,
+  checkPerUserPhoneBudget,
   checkHourlyRate,
   estimateCredits,
   resolveCompany,

@@ -352,23 +352,41 @@ exports.enrichContacts = onCall(
     let allowedPhone = 0
     const dayKey = todayKeyIST()
     if (wantPhone) {
+      const callerUid = request.auth.uid
       allowedPhone = await db.runTransaction(async (tx) => {
         const usageSnap = await tx.get(db.doc(USAGE_DOC))
         const u = usageSnap.exists ? usageSnap.data() : {}
+
+        // PER-PERSON FIRST. Someone at their own cap must be told that, not
+        // that the shared pool is gone — and the per-call cap is not a daily
+        // one, so without this a single user could take four calls of 25.
+        const myUsed = u?.phoneByUserDay?.[dayKey]?.[callerUid] || 0
+        const mine = limits.checkPerUserPhoneBudget(
+          myUsed, toEnrich.length, limits.DEFAULT_DAILY_PHONE_PER_USER,
+        )
+        if (!mine.ok && mine.allowedPhone === 0) {
+          throw new HttpsError('resource-exhausted', mine.error)
+        }
+
+        // Then the account-wide pool, which can only narrow it further.
         const delivered = u?.phoneByDay?.[dayKey] || 0
         const requested = u?.phoneRequestedByDay?.[dayKey] || 0
         const committed = Math.max(delivered, requested)
         const budget = limits.checkDailyPhoneBudget(
-          committed, toEnrich.length, limits.DEFAULT_DAILY_PHONE_BUDGET,
+          committed, mine.allowedPhone, limits.DEFAULT_DAILY_PHONE_BUDGET,
         )
         if (!budget.ok && budget.allowedPhone === 0) {
           throw new HttpsError('resource-exhausted', budget.error)
         }
-        // Claim the slots now, so a concurrent caller cannot claim them too.
+
+        const grant = Math.min(mine.allowedPhone, budget.allowedPhone)
+        // Claim against BOTH counters in the same transaction, so a burst of
+        // concurrent calls cannot slip past either cap.
         tx.set(db.doc(USAGE_DOC), {
-          phoneRequestedByDay: { [dayKey]: requested + budget.allowedPhone },
+          phoneRequestedByDay: { [dayKey]: requested + grant },
+          phoneByUserDay: { [dayKey]: { [callerUid]: myUsed + grant } },
         }, { merge: true })
-        return budget.allowedPhone
+        return grant
       })
     }
 
@@ -464,7 +482,10 @@ exports.enrichContacts = onCall(
     const unusedPhone = Math.max(0, allowedPhone - phoneRequested)
     await bumpUsage(db, {
       emailCreditsLifetime: enriched,
-      ...(unusedPhone ? { [`phoneRequestedByDay.${dayKey}`]: -unusedPhone } : {}),
+      ...(unusedPhone ? {
+        [`phoneRequestedByDay.${dayKey}`]: -unusedPhone,
+        [`phoneByUserDay.${dayKey}.${request.auth.uid}`]: -unusedPhone,
+      } : {}),
     })
 
     await db.collection('auditLog').add({

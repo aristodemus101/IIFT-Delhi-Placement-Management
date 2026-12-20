@@ -676,3 +676,59 @@ describe('a committee member cannot craft a proposal they may not make', () => {
     await assertFails(propose('admp2', 'wipeEverything'))
   })
 })
+
+// ── Primary SPOC ────────────────────────────────────────────────────────────
+describe('marking a primary SPOC cannot rewrite contact details', () => {
+  const CONTACT = {
+    name: 'A Person', company: 'Acme', email: 'a@acme.com',
+    phone: '9876543210', isPrimarySpoc: false,
+  }
+
+  it('lets a committee member mark a SPOC', async () => {
+    await seedDoc(env, 'outreachContacts/c1', CONTACT)
+    await seedRole(env, 'spoc_cm', 'committee')
+    await assertSucceeds(as('spoc_cm').doc('outreachContacts/c1').update({
+      isPrimarySpoc: true, spocMarkedBy: 'spoc_cm', spocMarkedAt: new Date(),
+    }))
+  })
+
+  it('lets them clear it again', async () => {
+    await seedDoc(env, 'outreachContacts/c1', { ...CONTACT, isPrimarySpoc: true })
+    await seedRole(env, 'spoc_cm2', 'committee')
+    await assertSucceeds(as('spoc_cm2').doc('outreachContacts/c1').update({
+      isPrimarySpoc: false, spocMarkedBy: 'spoc_cm2', spocMarkedAt: new Date(),
+    }))
+  })
+
+  it('REFUSES a phone number change smuggled in with the SPOC flag', async () => {
+    await seedDoc(env, 'outreachContacts/c1', CONTACT)
+    await seedRole(env, 'spoc_cm3', 'committee')
+    await assertFails(as('spoc_cm3').doc('outreachContacts/c1').update({
+      isPrimarySpoc: true, spocMarkedBy: 'spoc_cm3', phone: '0000000000',
+    }))
+  })
+
+  it('REFUSES an email change smuggled in with the SPOC flag', async () => {
+    await seedDoc(env, 'outreachContacts/c1', CONTACT)
+    await seedRole(env, 'spoc_cm4', 'committee')
+    await assertFails(as('spoc_cm4').doc('outreachContacts/c1').update({
+      isPrimarySpoc: true, email: 'attacker@evil.com',
+    }))
+  })
+
+  it('refuses a SPOC mark from a role outside the committee', async () => {
+    await seedDoc(env, 'outreachContacts/c1', CONTACT)
+    for (const role of ['tpo', 'faculty_coordinator']) {
+      await seedRole(env, `spoc_${role}`, role)
+      await assertFails(as(`spoc_${role}`).doc('outreachContacts/c1').update({
+        isPrimarySpoc: true, spocMarkedBy: `spoc_${role}`,
+      }))
+    }
+  })
+
+  it('still lets the committee do a normal full-contact write', async () => {
+    // Enrichment rewrites the whole document; that path must keep working.
+    await seedRole(env, 'spoc_cm5', 'committee')
+    await assertSucceeds(as('spoc_cm5').doc('outreachContacts/c2').set(CONTACT))
+  })
+})

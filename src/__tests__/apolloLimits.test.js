@@ -7,6 +7,7 @@ const {
   resolveCompany, cleanTitle, apolloQuery,
   MAX_PEOPLE_PER_CALL, MAX_PHONE_REVEALS_PER_CALL, MAX_APOLLO_CALLS_PER_HOUR,
   DEFAULT_DAILY_PHONE_BUDGET,
+  checkPerUserPhoneBudget, DEFAULT_DAILY_PHONE_PER_USER,
 } = limits
 
 // ─── normalizeLinkedinUrl ────────────────────────────────────────────────────
@@ -127,9 +128,9 @@ describe('checkDailyPhoneBudget', () => {
     expect(r.error).toMatch(/exhausted/)
   })
 
-  it('defaults to 250/day', () => {
-    expect(DEFAULT_DAILY_PHONE_BUDGET).toBe(250)
-    const r = checkDailyPhoneBudget(0, 250)
+  it('defaults to 500/day account-wide', () => {
+    expect(DEFAULT_DAILY_PHONE_BUDGET).toBe(500)
+    const r = checkDailyPhoneBudget(0, 500)
     expect(r.ok).toBe(true)
   })
 })
@@ -245,5 +246,82 @@ describe('apolloQuery', () => {
   it('handles empty/nullish params object', () => {
     expect(apolloQuery({})).toBe('')
     expect(apolloQuery(null)).toBe('')
+  })
+})
+
+// ── Per-person daily phone cap ──────────────────────────────────────────────
+// MAX_PHONE_REVEALS_PER_CALL is a PER-CALL cap, not a daily one: without a
+// personal daily limit, one user could submit four calls of 25 and take 100
+// of the shared pool before anyone else started.
+describe('checkPerUserPhoneBudget', () => {
+  it('allows a request inside the personal allowance', () => {
+    expect(checkPerUserPhoneBudget(0, 25)).toEqual({ ok: true, allowedPhone: 25 })
+    expect(checkPerUserPhoneBudget(10, 15)).toEqual({ ok: true, allowedPhone: 15 })
+  })
+
+  it('allows exactly the remainder', () => {
+    expect(checkPerUserPhoneBudget(20, 5)).toEqual({ ok: true, allowedPhone: 5 })
+  })
+
+  it('offers the partial remainder when the request overshoots', () => {
+    const out = checkPerUserPhoneBudget(20, 10)
+    expect(out.ok).toBe(false)
+    expect(out.allowedPhone).toBe(5)
+    expect(out.error).toMatch(/5 of your 25/)
+  })
+
+  it('refuses outright once the personal cap is spent', () => {
+    const out = checkPerUserPhoneBudget(25, 1)
+    expect(out.ok).toBe(false)
+    expect(out.allowedPhone).toBe(0)
+    expect(out.error).toMatch(/all 25 of your phone reveals/)
+  })
+
+  it('names the PERSONAL limit, never the shared pool', () => {
+    // Someone at their own cap must not be told the account is exhausted.
+    const out = checkPerUserPhoneBudget(25, 5)
+    expect(out.error).toMatch(/your/i)
+    expect(out.error).not.toMatch(/account-wide/i)
+  })
+
+  it('treats a missing counter as zero used', () => {
+    expect(checkPerUserPhoneBudget(undefined, 10)).toEqual({ ok: true, allowedPhone: 10 })
+    expect(checkPerUserPhoneBudget(null, 10)).toEqual({ ok: true, allowedPhone: 10 })
+  })
+
+  it('never returns a negative allowance if a counter overshot', () => {
+    const out = checkPerUserPhoneBudget(40, 5)
+    expect(out.allowedPhone).toBe(0)
+  })
+
+  it('honours an explicit limit over the default', () => {
+    expect(checkPerUserPhoneBudget(5, 5, 10)).toEqual({ ok: true, allowedPhone: 5 })
+    expect(checkPerUserPhoneBudget(10, 1, 10).ok).toBe(false)
+  })
+})
+
+describe('the two daily caps are independent', () => {
+  it('uses 25 per person and 500 account-wide', () => {
+    expect(DEFAULT_DAILY_PHONE_PER_USER).toBe(25)
+    expect(DEFAULT_DAILY_PHONE_BUDGET).toBe(500)
+  })
+
+  it('lets a fresh user through while the account still has room', () => {
+    expect(checkPerUserPhoneBudget(0, 25).ok).toBe(true)
+    expect(checkDailyPhoneBudget(400, 25).ok).toBe(true)
+  })
+
+  it('stops a fresh user when the ACCOUNT pool is spent', () => {
+    expect(checkPerUserPhoneBudget(0, 25).ok).toBe(true)
+    expect(checkDailyPhoneBudget(500, 25).ok).toBe(false)
+  })
+
+  it('stops a heavy user even when the account has plenty left', () => {
+    expect(checkDailyPhoneBudget(10, 25).ok).toBe(true)
+    expect(checkPerUserPhoneBudget(25, 25).ok).toBe(false)
+  })
+
+  it('20 users at their personal cap cannot exceed the account pool', () => {
+    expect(20 * DEFAULT_DAILY_PHONE_PER_USER).toBe(DEFAULT_DAILY_PHONE_BUDGET)
   })
 })

@@ -86,6 +86,17 @@ service cloud.firestore {
     function canSetAlumDnc()    { return hasRole(); }
     function canWriteAlumni()   { return isAdmin() || isOfficer(); }
 
+    // A SPOC mark touches only these three fields. Anything else in the same
+    // write means it is not a SPOC mark.
+    function touchesSpoc() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny(['isPrimarySpoc', 'spocMarkedBy', 'spocMarkedAt']);
+    }
+    function onlySpocFieldsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['isPrimarySpoc', 'spocMarkedBy', 'spocMarkedAt', 'updatedAt']);
+    }
+
     // Fields a PC member may touch without holding alum.write: the
     // do-not-contact flag and its attribution, nothing else.
     function onlyDncFieldsChanged() {
@@ -246,7 +257,15 @@ service cloud.firestore {
     match /outreachContacts/{id} {
       allow read:   if hasAnyRole();
       allow create: if hasRole();
-      allow update: if hasRole();
+      // A write that touches the SPOC flag may touch NOTHING else.
+      //
+      // Enrichment still rewrites whole contacts, and that path is untouched
+      // — it simply never sets isPrimarySpoc. But a "mark SPOC" action that
+      // could also carry a new phone number or email is a way to launder a
+      // contact-detail change through a harmless-looking button, so the two
+      // are kept apart: touch the flag, and the flag is all you may touch.
+      allow update: if hasRole()
+        && (!touchesSpoc() || onlySpocFieldsChanged());
       allow delete: if isAdmin();
     }
 
