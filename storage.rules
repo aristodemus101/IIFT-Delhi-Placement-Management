@@ -40,8 +40,18 @@ service firebase.storage {
     // Spreadsheets staged for import. PC-level roles upload and read back the
     // file they are importing; only admin removes one.
     match /imports/{allPaths=**} {
-      allow read, write: if hasRole();
-      allow delete:      if isAdmin();
+      // `write` in Storage rules ALREADY covers create, update and delete,
+      // and matching allow statements combine permissively — so the old
+      // `allow delete: if isAdmin()` beneath a `write: if hasRole()` narrowed
+      // nothing. Any committee member could delete or overwrite another
+      // member's in-flight import, whose path is exposed in pendingChanges.
+      //
+      // Spelled out explicitly instead: anyone on the committee may upload
+      // and read back the file they are importing; only an admin removes one.
+      allow read:   if hasRole();
+      allow create: if hasRole();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
     }
 
     // Deny everything else: a new path is denied until a rule is written for it.

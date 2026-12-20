@@ -73,7 +73,7 @@ describe('students — committee reads, admin writes', () => {
 
 describe('pendingChanges — propose vs review', () => {
   const proposal = (uid, extra = {}) => ({
-    proposedBy: uid, status: 'pending', kind: 'place', studentId: 's1', ...extra,
+    proposedBy: uid, status: 'pending', type: 'place', studentId: 's1', ...extra,
   })
 
   it.each(LEGACY_ROLES)('%s can read the queue only with hasRole()', async (role) => {
@@ -507,5 +507,172 @@ describe('roles/{uid} self-creation cannot be used to escalate', () => {
     await assertFails(
       env.authenticatedContext('u1').firestore().doc('roles/u2').set({ role: 'admin' }),
     )
+  })
+})
+
+// ── Confidentiality (audit P1 #2, #3) ───────────────────────────────────────
+// Salary figures are admin-only in permissions.js, but the rules returned the
+// WHOLE student document to every hasRole() caller, so a direct SDK read
+// bypassed fieldVisible entirely. Firestore cannot hide a field, so the
+// figures move to a subcollection the rules gate on their own.
+describe('student salary figures are not readable by the committee', () => {
+  const PAY = { package: '32 LPA', ctcNotes: 'incl. joining bonus' }
+
+  it('lets admin read the pay subdocument', async () => {
+    await seedDoc(env, 'students/s1/pay/final', PAY)
+    await seedRole(env, 'adm', 'admin')
+    await assertSucceeds(as('adm').doc('students/s1/pay/final').get())
+  })
+
+  it('DENIES it to committee members and officers', async () => {
+    await seedDoc(env, 'students/s1/pay/final', PAY)
+    for (const [uid, role, extra] of [
+      ['cm', 'committee', {}],
+      ['cv', 'committee', { title: 'convener' }],
+      ['tr', 'committee', { title: 'treasurer' }],
+    ]) {
+      await seedRole(env, uid, role, extra)
+      await assertFails(as(uid).doc('students/s1/pay/final').get())
+    }
+  })
+
+  it('DENIES it to tpo and faculty', async () => {
+    await seedDoc(env, 'students/s1/pay/final', PAY)
+    for (const role of ['tpo', 'faculty_coordinator']) {
+      await seedRole(env, `p_${role}`, role)
+      await assertFails(as(`p_${role}`).doc('students/s1/pay/final').get())
+    }
+  })
+
+  it('denies LISTING the pay subcollection, not just one document', async () => {
+    await seedDoc(env, 'students/s1/pay/final', PAY)
+    await seedRole(env, 'cm2', 'committee')
+    await assertFails(as('cm2').collection('students/s1/pay').get())
+  })
+
+  it('still lets the committee read the student record itself', async () => {
+    await seedDoc(env, 'students/s1', studentDoc('2026-2028'))
+    await seedRole(env, 'cm3', 'committee')
+    await assertSucceeds(as('cm3').doc('students/s1').get())
+  })
+
+  it('refuses a committee member writing pay', async () => {
+    await seedRole(env, 'cm4', 'committee')
+    await assertFails(as('cm4').doc('students/s1/pay/final').set(PAY))
+  })
+})
+
+describe('applicant data is not readable by every signed-in account', () => {
+  const APPLICANT = { name: 'A Student', rollNo: 'X1', email: 'a@iift.edu' }
+
+  it('lets committee roles read applicants', async () => {
+    await seedDoc(env, 'opportunities/o1/applicants/a1', APPLICANT)
+    for (const role of ['admin', 'committee']) {
+      await seedRole(env, `ar_${role}`, role)
+      await assertSucceeds(as(`ar_${role}`).doc('opportunities/o1/applicants/a1').get())
+    }
+  })
+
+  it('DENIES applicants to a signed-in account with no role', async () => {
+    await seedDoc(env, 'opportunities/o1/applicants/a1', APPLICANT)
+    await assertFails(as('nobody').doc('opportunities/o1/applicants/a1').get())
+  })
+
+  it('DENIES the opportunity and its stages to a roleless account', async () => {
+    await seedDoc(env, 'opportunities/o1', { title: 'Drive' })
+    await seedDoc(env, 'opportunities/o1/stages/s1', { name: 'Round 1' })
+    await assertFails(as('nobody2').doc('opportunities/o1').get())
+    await assertFails(as('nobody2').doc('opportunities/o1/stages/s1').get())
+  })
+
+  it('DENIES the collection-group applicant query to a roleless account', async () => {
+    await seedDoc(env, 'opportunities/o1/applicants/a1', APPLICANT)
+    await assertFails(as('nobody3').collectionGroup('applicants').get())
+  })
+})
+
+// ── Suspension must actually revoke (audit P1 #4) ───────────────────────────
+// deactivateMember set active:false and revoked refresh tokens, but the rules
+// never tested `active`, so an existing ID token kept working until it
+// expired — up to an hour of full access after being suspended.
+describe('a suspended account has no access at all', () => {
+  const SUSPENDED = { active: false }
+
+  it('cannot read students', async () => {
+    await seedDoc(env, 'students/s9', studentDoc('2026-2028'))
+    await seedRole(env, 'sus_cm', 'committee', SUSPENDED)
+    await assertFails(as('sus_cm').doc('students/s9').get())
+  })
+
+  it('cannot read intel or opportunities', async () => {
+    await seedDoc(env, 'intel/i1', { recruiterName: 'X', _deleted: false })
+    await seedDoc(env, 'opportunities/o9', { title: 'Drive' })
+    await seedRole(env, 'sus_cm2', 'committee', SUSPENDED)
+    await assertFails(as('sus_cm2').doc('intel/i1').get())
+    await assertFails(as('sus_cm2').doc('opportunities/o9').get())
+  })
+
+  it('cannot write anything, even as a suspended admin', async () => {
+    await seedBatch(env, '2026-2028')
+    await seedRole(env, 'sus_adm', 'admin', SUSPENDED)
+    await assertFails(as('sus_adm').doc('students/s_new9').set(studentDoc('2026-2028')))
+  })
+
+  it('cannot approve, even as a suspended officer', async () => {
+    await seedDoc(env, 'pendingChanges/p9', { proposedBy: 'other', status: 'pending', type: 'place' })
+    await seedRole(env, 'sus_cv', 'committee', { title: 'convener', active: false })
+    await assertFails(
+      as('sus_cv').doc('pendingChanges/p9').update({ status: 'approved', approvedBy: 'sus_cv' }),
+    )
+  })
+
+  it('cannot manage people, even as a suspended master admin', async () => {
+    await seedDoc(env, 'roles/victim', { role: 'committee', email: 'v@iift.edu' })
+    await seedRole(env, 'sus_master', 'admin', { isMasterAdmin: true, active: false })
+    await assertFails(as('sus_master').doc('roles/victim').update({ role: 'admin' }))
+  })
+
+  it('still works for an account with active left unset (the normal case)', async () => {
+    await seedDoc(env, 'students/s10', studentDoc('2026-2028'))
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('roles/plain').set({ role: 'committee', email: 'p@iift.edu' })
+    })
+    await assertSucceeds(as('plain').doc('students/s10').get())
+  })
+})
+
+// ── Proposal type is enforced server-side (audit P1 #5) ─────────────────────
+// Creation checked the submitter and the status but NOT the change type, so a
+// committee member could hand-craft a clearAll or import proposal that the UI
+// only offers to admins — and an unwitting admin might then approve it.
+describe('a committee member cannot craft a proposal they may not make', () => {
+  const propose = (uid, type) => as(uid).collection('pendingChanges').add({
+    proposedBy: uid, status: 'pending', type,
+  })
+
+  it('allows the everyday proposals', async () => {
+    await seedRole(env, 'cmp', 'committee')
+    for (const type of ['place', 'unplace', 'delete']) {
+      await assertSucceeds(propose('cmp', type))
+    }
+  })
+
+  it('REFUSES clearAll and import from a committee member', async () => {
+    await seedRole(env, 'cmp2', 'committee')
+    for (const type of ['clearAll', 'import']) {
+      await assertFails(propose('cmp2', type))
+    }
+  })
+
+  it('still lets an admin propose those', async () => {
+    await seedRole(env, 'admp', 'admin')
+    for (const type of ['clearAll', 'import']) {
+      await assertSucceeds(propose('admp', type))
+    }
+  })
+
+  it('refuses an unrecognised type from anyone', async () => {
+    await seedRole(env, 'admp2', 'admin')
+    await assertFails(propose('admp2', 'wipeEverything'))
   })
 })

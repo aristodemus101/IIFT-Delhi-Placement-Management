@@ -37,7 +37,7 @@ describe('officers inherit everything a committee member has', () => {
   it.each(OFFICERS)('%s proposes a change for themselves', async (role) => {
     await seedRole(env, 'u1', role)
     await assertSucceeds(as('u1').doc('pendingChanges/p1')
-      .set({ proposedBy: 'u1', status: 'pending', kind: 'place' }))
+      .set({ proposedBy: 'u1', status: 'pending', type: 'place' }))
   })
 
   it.each(OFFICERS)('%s cannot propose on someone else’s behalf', async (role) => {

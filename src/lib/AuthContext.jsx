@@ -102,6 +102,19 @@ export function AuthProvider({ children }) {
         unsubRole = onSnapshot(roleRef, snap => {
           if (cancelled || !snap.exists()) return
           const data = snap.data()
+
+          // Suspended: sign out immediately rather than leave them on a page
+          // where every read fails. The rules enforce this regardless — this
+          // is so the person sees a clear state instead of a broken one.
+          // Because this is a LIVE listener, suspending someone takes effect
+          // in their open tab within seconds, not when their token expires.
+          if (data.active === false) {
+            setUser(null); setRole(null); setIsMasterAdmin(false)
+            setAuthStatus('unauthorized')
+            signOut(auth)
+            return
+          }
+
           setUser(u)
           setRole(data.role || null)
           setIsMasterAdmin(data.isMasterAdmin === true)

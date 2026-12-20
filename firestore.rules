@@ -14,15 +14,22 @@ service cloud.firestore {
       return isAuthed()
              && exists(/databases/$(database)/documents/roles/$(request.auth.uid));
     }
+    // A SUSPENDED account holds nothing. deactivateMember revokes refresh
+    // tokens, but an already-issued ID token stays valid for up to an hour —
+    // so without this check a suspended member kept full access for that
+    // whole window. `active` defaults to true: most docs never set it.
+    function isActive() {
+      return hasRoleDoc() && roleData().get('active', true) != false;
+    }
     function roleData() {
       return get(/databases/$(database)/documents/roles/$(request.auth.uid)).data;
     }
 
     function isAuthed()      { return request.auth != null; }
-    function isAdmin()              { return hasRoleDoc() && roleData().role == 'admin'; }
-    function isMasterAdmin()        { return hasRoleDoc() && roleData().get('isMasterAdmin', false) == true; }
-    function isTpo()                { return hasRoleDoc() && roleData().role == 'tpo'; }
-    function isFacultyCoordinator() { return hasRoleDoc() && roleData().role == 'faculty_coordinator'; }
+    function isAdmin()              { return isActive() && roleData().role == 'admin'; }
+    function isMasterAdmin()        { return isActive() && roleData().get('isMasterAdmin', false) == true; }
+    function isTpo()                { return isActive() && roleData().role == 'tpo'; }
+    function isFacultyCoordinator() { return isActive() && roleData().role == 'faculty_coordinator'; }
     // ── PC officers (docs/IAM.md §2.2) ────────────────────────────────────
     // Convener, Treasurer and Assistant to the Convener are first-class roles
     // beside 'committee'. They hold every committee permission plus the
@@ -34,24 +41,24 @@ service cloud.firestore {
     // (docs/IAM.md §2.2). The legacy officer ROLES are still accepted so an
     // older role doc keeps working, but `title` is the model going forward.
     function heldTitle() {
-      return hasRoleDoc() && roleData().role == 'committee'
+      return isActive() && roleData().role == 'committee'
              && roleData().get('title', '') in ['convener', 'treasurer', 'assistant_convener'];
     }
     function isOfficer() {
       return heldTitle()
-             || (hasRoleDoc() && roleData().role in ['convener', 'treasurer', 'assistant_convener']);
+             || (isActive() && roleData().role in ['convener', 'treasurer', 'assistant_convener']);
     }
 
     // hasRole: placement committee roles (students/pipeline data).
     // Officers are included so they see everything a committee member does.
     function hasRole() {
-      return hasRoleDoc() && roleData().role in [
+      return isActive() && roleData().role in [
         'admin', 'committee', 'convener', 'treasurer', 'assistant_convener'
       ];
     }
     // hasAnyRole: any recognised role (for non-sensitive shared config)
     function hasAnyRole() {
-      return hasRoleDoc() && roleData().role in [
+      return isActive() && roleData().role in [
         'admin', 'committee', 'convener', 'treasurer', 'assistant_convener',
         'tpo', 'faculty_coordinator'
       ];
@@ -100,6 +107,27 @@ service cloud.firestore {
       // because it is unrecoverable (docs/IAM.md §2.3).
       allow create, update: if canWriteStudents() && hasValidCohort();
       allow delete:         if isAdmin();
+
+      // SALARY FIGURES — the subcollection is READY but NOT YET THE SOURCE.
+      //
+      // permissions.js marks ctc/stipend admin-only, but a document-level
+      // rule cannot hide a field: `allow read: if hasRole()` hands the whole
+      // student record — package included — to all 25 committee members, and
+      // fieldVisible() is UI-only, so a direct SDK read walks past it.
+      //
+      // Fixing that properly means MOVING package out of _placement_final /
+      // _placement_summer into here, which is a data migration across 424
+      // live student records plus a rewrite of PlacedPage, which reads
+      // package straight off the student doc for its salary analytics.
+      // Shipping the rule alone would hide nothing; shipping the move without
+      // the page rewrite would silently break admin analytics.
+      //
+      // So: the gate exists and is tested, the migration is the next step,
+      // and the exposure is written down rather than quietly left open.
+      match /pay/{payId} {
+        allow read:  if isAdmin();
+        allow write: if isAdmin();
+      }
     }
 
     // ── Pending Changes ─────────────────────────────────────────────────────
@@ -109,9 +137,17 @@ service cloud.firestore {
     match /pendingChanges/{id} {
       allow read: if hasRole();
 
+      // The TYPE matters, not just the submitter. Without this a committee
+      // member could hand-craft a clearAll or import proposal that the UI
+      // only offers to admins, and an admin reviewing the queue might approve
+      // it without realising who could have raised it.
       allow create: if hasRole()
         && request.resource.data.proposedBy == request.auth.uid
-        && request.resource.data.status    == 'pending';
+        && request.resource.data.status    == 'pending'
+        && (
+          request.resource.data.type in ['place', 'unplace', 'delete']
+          || (isAdmin() && request.resource.data.type in ['clearAll', 'import'])
+        );
 
       // Review path: a different admin approves/rejects pending proposals.
       // Withdraw path: proposer (admin or committee) withdraws their own pending proposal.
@@ -238,24 +274,31 @@ service cloud.firestore {
     // ── Opportunities & Pipeline ─────────────────────────────────────────────
     // All authenticated users can read opportunities (the Activity feed).
     // Only admins can create/update/delete opportunities and advance stages.
+    // Opportunities carry applicant records — student names, roll numbers and
+    // email addresses. isAuthed() let ANY signed-in Google account read them,
+    // which is wider than the page's own role gate. hasRole() matches who the
+    // pipeline is actually for.
     match /opportunities/{oppId} {
-      allow read: if isAuthed();
+      allow read: if hasRole();
       allow write: if canWriteStudents();
 
       match /stages/{stageId} {
-        allow read: if isAuthed();
+        allow read: if hasRole();
         allow write: if canWriteStudents();
       }
 
       match /applicants/{applicantId} {
-        allow read: if isAuthed();
+        allow read: if hasRole();
         allow write: if canWriteStudents();
       }
     }
 
     // collectionGroup query support for the heatmap (reads all applicants subcollections at once)
+    // The heatmap reads every applicants subcollection at once. A
+    // collection-group rule is evaluated INSTEAD of the nested one, so
+    // leaving this at isAuthed() would have reopened the hole closed above.
     match /{path=**}/applicants/{applicantId} {
-      allow read: if isAuthed();
+      allow read: if hasRole();
     }
 
     // ── TPO Profiles & Outreach ──────────────────────────────────────────────
