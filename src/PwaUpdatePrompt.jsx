@@ -12,6 +12,25 @@ export default function PwaUpdatePrompt() {
     updateServiceWorker,
   } = useRegisterSW({
     onRegisterError(err) { console.warn('SW registration failed', err) },
+    // A browser only re-checks the service worker on navigation, so a tab
+    // left open for days never learns a new version shipped — and a tab
+    // reopened from history can restore without a real navigation at all.
+    // Poll hourly, and whenever the tab becomes visible again, which is
+    // exactly the "I came back to an old tab" case.
+    onRegisteredSW(swUrl, registration) {
+      if (!registration) return
+      const check = () => {
+        if (document.visibilityState !== 'visible') return
+        registration.update().catch(() => { /* offline: try again later */ })
+      }
+      check()
+      const id = setInterval(check, 60 * 60 * 1000)
+      document.addEventListener('visibilitychange', check)
+      window.addEventListener('focus', check)
+      // Never torn down: this component lives for the life of the app, and a
+      // cleanup here would stop the checks it exists to make.
+      void id
+    },
   })
 
   // Reload ONLY after the new service worker is actually controlling the page.
