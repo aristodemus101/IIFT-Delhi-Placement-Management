@@ -490,7 +490,7 @@ describe('Color contrast', () => {
   it('white on dark blue #1C3FAA passes 4.5:1', async () => {
     const violations = await audit(wrap(`
       <div style="background-color:#1C3FAA;color:#ffffff;font-size:14px;padding:16px">
-        IIFT Delhi · Placement Cell
+        IIFT Delhi · Placement Committee
       </div>
     `))
     expect(violations.filter(v => v.id === 'color-contrast'), fmt(violations)).toHaveLength(0)

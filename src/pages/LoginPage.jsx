@@ -43,10 +43,10 @@ function LoginLayout({ children }) {
       minHeight: '100vh',
       display: 'grid',
       gridTemplateColumns: 'var(--login-cols, 1fr 1fr)',
+      gridTemplateRows: 'minmax(0, 1fr) auto',
       fontFamily: 'var(--font-sans)',
     }}>
       <style>{`@media (max-width: 640px) { :root { --login-cols: 1fr } .login-brand { display: none !important } }`}</style>
-      {/* Left panel — brand (hidden on mobile) */}
       <div className="login-brand" style={{
         background: 'linear-gradient(145deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%)',
         display: 'flex', flexDirection: 'column',
@@ -54,7 +54,6 @@ function LoginLayout({ children }) {
         position: 'relative',
         overflow: 'hidden',
       }}>
-        {/* logo */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
           <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
             <rect width="32" height="32" rx="8" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.22)" strokeWidth="1"/>
@@ -65,12 +64,11 @@ function LoginLayout({ children }) {
           <span style={{ color: '#fff', fontWeight: 800, fontSize: 15, letterSpacing: '-0.03em' }}>PlacementOS</span>
         </div>
 
-        {/* center text */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', position: 'relative' }}>
           <div style={{
             fontSize: 11, fontWeight: 700, color: 'rgba(147,197,253,0.8)',
             letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 20,
-          }}>IIFT Delhi · Placement Cell</div>
+          }}>IIFT Delhi · Placement Committee</div>
           <h1 style={{
             fontSize: 40, fontWeight: 900, color: '#fff',
             letterSpacing: '-0.04em', lineHeight: 1.05, marginBottom: 18,
@@ -81,12 +79,10 @@ function LoginLayout({ children }) {
             fontSize: 14.5, color: 'rgba(255,255,255,0.55)',
             lineHeight: 1.65, maxWidth: 300,
           }}>
-            Roster, tracking, analytics, and outreach — for the placement team.
+            Roster, tracking, analytics, and outreach for the placement team.
           </p>
         </div>
       </div>
-
-      {/* Right panel — login form */}
       <div style={{
         background: 'var(--surface)',
         display: 'flex', flexDirection: 'column',
@@ -95,6 +91,15 @@ function LoginLayout({ children }) {
       }}>
         {children}
       </div>
+      <footer style={{
+        gridColumn: '1 / -1',
+        padding: '12px 16px',
+        background: 'var(--surface)',
+        color: 'var(--text-3)',
+        fontSize: 12,
+        lineHeight: 1.4,
+        textAlign: 'center',
+      }}>I am Batman</footer>
     </div>
   )
 }
