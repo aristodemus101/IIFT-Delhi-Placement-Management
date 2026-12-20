@@ -253,3 +253,50 @@ describe('a title is an office held by a committee member', () => {
     }
   })
 })
+
+// ── The Team Access grid must not silently omit anything ─────────────────────
+// Alum Base shipped with six grantable actions that were never added to
+// CONFIGURABLE_ACTIONS, so they existed in the scope engine but could not be
+// granted or revoked from the UI. Nothing caught it. These do.
+import {
+  CONFIGURABLE_ACTIONS, CONFIGURABLE_PAGES, ACTION_LABELS, PAGE_LABELS,
+} from '../lib/permissions.js'
+
+describe('every grantable thing is reachable from Team Access', () => {
+  // Whole-corpus operations stay admin-only and are deliberately not grantable.
+  const NOT_GRANTABLE = new Set([
+    'importAlum', 'exportAlum',   // moving the entire alumni base
+    'manageRoles', 'manageCohorts', 'approveChange', 'writeTpoOutreach',
+    'viewFullRoster',
+  ])
+
+  it('exposes every action that is meant to be grantable', () => {
+    const missing = Object.keys(ACTION_SCOPE)
+      .filter((a) => !NOT_GRANTABLE.has(a))
+      .filter((a) => !CONFIGURABLE_ACTIONS.includes(a))
+    expect(missing, `not reachable from the grid: ${missing.join(', ')}`).toEqual([])
+  })
+
+  it('labels every action it offers, so no raw key reaches the screen', () => {
+    for (const a of CONFIGURABLE_ACTIONS) {
+      expect(ACTION_LABELS[a], `no label for action "${a}"`).toBeTruthy()
+    }
+  })
+
+  it('labels every page it offers', () => {
+    for (const p of CONFIGURABLE_PAGES) {
+      expect(PAGE_LABELS[p], `no label for page "${p}"`).toBeTruthy()
+    }
+  })
+
+  it('offers nothing the scope engine does not know about', () => {
+    for (const a of CONFIGURABLE_ACTIONS) {
+      expect(ACTION_SCOPE[a], `"${a}" is in the grid but has no scope`).toBeTruthy()
+    }
+  })
+
+  it('keeps whole-corpus alum operations OUT of the grid', () => {
+    expect(CONFIGURABLE_ACTIONS).not.toContain('importAlum')
+    expect(CONFIGURABLE_ACTIONS).not.toContain('exportAlum')
+  })
+})

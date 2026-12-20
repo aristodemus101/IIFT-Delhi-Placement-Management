@@ -129,6 +129,12 @@ export const ACTION_LABELS = {
   uploadIntel:     'Intel: Upload Reports (bulk)',
   deleteIntel:     'Intel: Delete Records',
   enrichContacts:  'Outreach: Fetch Contact Details (email/phone, uses credits)',
+  alumContacts:    'Alum Base: See Phone & Email',
+  alumAssign:      'Alum Base: Assign Alumni to PCs',
+  alumCalls:       'Alum Base: Log Calls',
+  alumComment:     'Alum Base: Post Team Notes',
+  alumDnc:         'Alum Base: Mark Do Not Contact',
+  writeAlum:       'Alum Base: Edit Alumni Records',
 }
 
 // Which pages/actions are configurable (admin access is always locked; tpo/fc fixed roles excluded)
@@ -137,7 +143,15 @@ export const ACTION_LABELS = {
 // these to tpo/faculty_coordinator via the admin panel — it would always throw
 // a Firestore permissions error regardless of what pageAccess config says.
 export const CONFIGURABLE_PAGES   = ['roster', 'placed', 'activity', 'analytics', 'remapper', 'tpo', 'intel', 'outreach', 'alumbase']
-export const CONFIGURABLE_ACTIONS = ['proposePlace', 'proposeUnplace', 'proposeDelete', 'proposeImport', 'proposeClearAll', 'exportData', 'viewAllTpoData', 'writeIntel', 'uploadIntel', 'deleteIntel', 'enrichContacts']
+// importAlum / exportAlum are deliberately ABSENT: moving the whole alumni
+// corpus is admin-only and not grantable from the grid, the same reasoning
+// that keeps the source workbook sealed in Storage.
+export const CONFIGURABLE_ACTIONS = [
+  'proposePlace', 'proposeUnplace', 'proposeDelete', 'proposeImport',
+  'proposeClearAll', 'exportData', 'viewAllTpoData',
+  'writeIntel', 'uploadIntel', 'deleteIntel', 'enrichContacts',
+  'alumContacts', 'alumAssign', 'alumCalls', 'alumComment', 'alumDnc', 'writeAlum',
+]
 
 // Roles that can be toggled in the permission grid (admin is always locked on)
 export const CONFIGURABLE_ROLES = ['committee', 'faculty_coordinator', 'tpo']

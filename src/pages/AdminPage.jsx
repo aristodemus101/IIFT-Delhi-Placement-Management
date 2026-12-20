@@ -396,8 +396,30 @@ export default function AdminPage() {
           onToggleMaster={handleToggleMasterAdmin}
         />
 
-
-
+        {/* ── Page & action access ────────────────────────────────────────
+            Who can open which tab, and run which action. Kept OUT of the
+            Advanced block: this is how a TPO is given or denied Alum Base,
+            which is everyday work, not a rarely-touched override. */}
+        <div style={{ marginTop: 32 }}>
+          <PageAccessSection
+            pagePerms={pagePerms}
+            actionPerms={actionPerms}
+            onChangePages={(key, roles) => setPagePerms((prev) => {
+              const next = { ...prev }
+              if (roles === undefined) delete next[key]; else next[key] = roles
+              return next
+            })}
+            onChangeActions={(key, roles) => setActionPerms((prev) => {
+              const next = { ...prev }
+              if (roles === undefined) delete next[key]; else next[key] = roles
+              return next
+            })}
+            onSave={saveAccessPerms}
+            dirty={accessPermsDirty}
+            busy={accessBusy}
+            message={accessMsg}
+          />
+        </div>
 
         {/* ── Advanced: role-wide overrides ──────────────────────────────
             Field visibility and page/action access are role-wide switches that
