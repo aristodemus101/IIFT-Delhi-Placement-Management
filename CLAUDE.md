@@ -70,10 +70,10 @@ There are **two independent deploy tracks**. This split is the single most impor
 
 #### Track 1 — Frontend (automatic, via `.github/workflows/deploy-production.yml`)
 On every push to `main`, the pipeline:
-1. `npm ci`, then computes the next version tag `v1.0.N` (N = count of existing `v*` tags + 1).
+1. `npm ci`, then computes the next version tag by bumping the PATCH of the highest existing semver tag (e.g. `v1.1.9` → `v1.1.10`). It no longer hardcodes `v1.0.` and counts tags — that could never reach `v1.1`, and a hand-made minor tag inflated the count.
 2. `npm run build` — with `VITE_GEMINI_KEY` (GitHub secret), `VITE_APP_VERSION`, `VITE_APP_BUILD_DATE` injected. **VITE_GEMINI_KEY is a GitHub secret — never add it to the build command manually.**
 3. Deploys `dist/` to production Hosting (`iiftd-pc.web.app`, project `placement-management-6133f`, channel `live`) using the **`FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MANAGEMENT_6133F`** GitHub secret (the service account `firebase init hosting:github` generated for the production project).
-4. Generates a changelog from commits since the last tag and creates a GitHub Release `v1.0.N`.
+4. Generates a changelog from commits since the last tag and creates the GitHub Release.
 
 Check status: `gh run list --limit 5`. Production is live only when the run shows **`✓ completed success`** — a green build with a failed deploy step still shows as a failed run, and the site does NOT update.
 
@@ -103,7 +103,7 @@ firebase use production
 firebase deploy --only hosting --project production
 firebase use staging
 ```
-This does NOT create a `v1.0.N` tag/release (the pipeline does that), so prefer fixing the pipeline. Never deploy to production without user confirmation.
+This does NOT create a tag/release (the pipeline does that), so prefer fixing the pipeline. Never deploy to production without user confirmation.
 
 ### Fixing a broken pipeline deploy (service-account auth)
 Symptom: the pipeline's **Build** step passes but the **Deploy** step fails with `PERMISSION_DENIED` / `AUTH_PERMISSION_DENIED` on `firebasehosting.googleapis.com`. The service account behind the deploy secret lost access or its key expired. Fix:
@@ -126,19 +126,19 @@ After every significant milestone — not every commit. Triggers:
 Minor copy changes, icon tweaks, and single-line fixes do not warrant a release on their own.
 
 ### How releases work (automated)
-Every push to `main` triggers the GitHub Actions pipeline which **automatically creates a versioned GitHub Release** (`v1.0.N`) after a successful deploy. You do not need to create releases manually — they are created by the pipeline.
+Every push to `main` triggers the GitHub Actions pipeline which **automatically creates a versioned GitHub Release** (next patch above the highest tag) after a successful deploy. You do not need to create releases manually — they are created by the pipeline.
 
 To verify a release was created:
 ```bash
 gh release list --limit 5
-gh release view v1.0.N
+gh release view v1.1.9
 ```
 
 ### Release notes (manual, for significant changes)
 The auto-created release has a bare commit message. For major milestones, add descriptive notes:
 
 ```bash
-gh release edit v1.0.N --notes "$(cat <<'EOF'
+gh release edit v1.1.9 --notes "$(cat <<'EOF'
 ## Summary
 - What changed and why (not just what)
 - Breaking changes (if any)
@@ -157,8 +157,8 @@ EOF
 ```
 
 ### Versioning convention
-The pipeline auto-increments `v1.0.N`. Semantic versioning intent:
-- `v1.0.N` — production-stable, incremental improvements
+The pipeline auto-increments the PATCH of the highest tag. **Current series: `v1.1.N`** (latest `v1.1.9`). Semantic versioning intent:
+- `v1.1.N` — production-stable, incremental improvements
 - `v1.1.0` — major new module or breaking schema change (manual tag required)
 - `v2.0.0` — architectural rewrite (manual tag required)
 
@@ -172,7 +172,7 @@ gh release create v1.1.0 --title "v1.1.0" --notes "..."
 ### Rollback
 Each GitHub Release is tied to a specific commit SHA. To roll back production:
 1. Find the last good release: `gh release list`
-2. Get its commit: `gh release view v1.0.N --json targetCommitish`
+2. Get its commit: `gh release view v1.1.N --json targetCommitish`
 3. Revert: `git revert HEAD` (preferred) or coordinate a force-push with the team
 4. Push the revert — the pipeline will deploy it as a new release
 
@@ -217,6 +217,24 @@ placement changes, writing student records, managing intel and viewing the
 roster. They are separate roles for accountability and audit attribution, not
 as a power gradient. They do **not** get student deletion or financial figures
 — those stay `admin`-only. A PC role also carries a `groupId` (`PC2628`).
+
+### Roles vs. titles — two spellings of the same office
+
+An office can be expressed two ways, and **both are live**:
+
+| Spelling | Example | Status |
+|---|---|---|
+| **Role** | `{ role: 'convener' }` | Legacy. 34 live role docs still use it; `firestore.rules` reads it. |
+| **Role + title** | `{ role: 'committee', title: 'convener' }` | Current model. Everyone in the PC is a Committee Member; three of them also hold an office. |
+
+`effectiveRole({ role, title })` in `src/lib/iam.js` maps a title onto the
+officer role the scope engine already understands, so the two behave
+**identically** and can coexist. `displayRole()` is what the UI shows.
+
+Migrating the 34 legacy docs off the officer roles is a separate, riskier
+change — do not attempt it as a side effect of unrelated work. Until then,
+any code that branches on an office must go through `effectiveRole`, never a
+bare `role === 'convener'` comparison.
 
 **CRITICAL:** The internal role key `faculty_coordinator` is stored in Firebase and must NEVER be renamed. Only the display label changes. The display label is `'Faculty Incharge'` (changed from "Faculty Coordinator" — do not revert).
 
@@ -300,7 +318,17 @@ before touching `firestore.rules`.
 | `/intel/{docId}` | Recruiter intelligence records (multi-college, multi-year) |
 | `/outreachContacts/{id}` | Apollo-enriched LinkedIn contacts (Outreach tab) |
 | `/apolloCallLog/{id}` | Append-only ledger for the Apollo hourly rate limit (function-write-only) |
-| `/config/apolloUsage` | Apollo credit/budget counters — **function-write-only, denied to all clients** |
+| `/config/apolloUsage` | Apollo credit/budget counters, incl. `phoneByUserDay.<IST-day>.<uid>` — **function-write-only, denied to all clients** |
+| `/students/{id}/pay/{payId}` | Salary / CTC detail. **admin-only read AND write** — a subcollection because Firestore rules gate documents, not fields |
+| `/pcGroups/{groupId}` | PC cohorts (`PC2628`). **Client writes denied outright** — all mutations go through `functions/iam.js` callables |
+| `/alumni/{alumniId}` | Alumni directory — 22,427 records. Name / batch / company / role only; **no phone or email** |
+| `/alumni/{id}/contact/{docId}` | Phone + email. Gated by `alum.contacts`; TPO and Faculty are denied the subcollection outright |
+| `/alumni/{id}/calls/{callId}` | Call log entries (`alum.calls`) |
+| `/alumni/{id}/comments/{commentId}` | Team notes (`alum.comment`) |
+| `/alumCohorts/{cohortId}` | Alum cohort definitions (year-wise / batch-wise groupings) |
+| `/alumCohortAssignments/{cohortId}` | Which PC member owns which alum cohort |
+| `/alumPcs/{pcId}` | PC members available for alum assignment |
+| ~~`/alumniAssignments/{id}`~~ | **Dead.** A rule block exists in `firestore.rules` but no code reads or writes this collection — assignment goes through `alumCohortAssignments` + per-alum `manualPcIds`. Left in place rather than removed as a drive-by; verify it is empty before deleting the block. |
 
 ---
 
@@ -336,6 +364,18 @@ src/
     useSearch.js             # Full-text search across student columns
     intel.js                 # Intel: column mapping, dedup key, batch upload, fuzzy match
     useIntel.js              # Intel: Firestore hook, filter, IIFT benchmark join
+    iam.js                   # Role → scope matrix, titles, PC groups (pure data)
+    iamMap.js                # Legacy page/action/field keys → scopes
+    usePcGroups.js           # PC cohorts; every write goes through a callable
+    alumni.js                # Alum Base pure helpers: ids, search text, filter/sort/page,
+                             #   cohort model, URL state, IST usage bucketing
+    useAlumni.js             # Alum Base data hooks + module-level cache
+    firestoreCache.js        # useLiveCollection / useCachedCollection + freshnessLabel
+    useOutreach.js           # Outreach contacts hook (SPOC / Important marks)
+    outreachStats.js         # Outreach aggregate helpers
+    studentProfile.js        # Quick Profile field extraction (pure)
+    profileCardCanvas.js     # IIFT-branded profile PNG, hand-drawn on canvas
+    placementTrends.js       # Timeline / heatmap / projection maths
   config/
     activityTaxonomy.js      # Activity/opportunity type taxonomy
     opportunityActions.js    # Opportunity stage actions
@@ -343,6 +383,7 @@ src/
     Layout.jsx               # App shell, sidebar nav, role chip
     UI.jsx                   # Design system: Btn, Input, Select, Badge, Modal, Table, etc.
     CohortPicker.jsx         # Cohort selector component
+    AlumUI.jsx               # SearchBox (/ and ⌘K), Combobox, Chip, SkeletonRows, Toast, Pager
   pages/
     DashboardPage.jsx        # Summary stats (admin/committee)
     RosterPage.jsx           # Student roster with filters, sort, import
@@ -355,7 +396,9 @@ src/
     RemapperPage.jsx         # CSV column remapper (uses Gemini)
     IntelPage.jsx            # Recruiter intelligence (all roles)
     OutreachPage.jsx         # Apollo LinkedIn → contact enrichment (admin/committee, grantable)
+    AlumBasePage.jsx         # Alum Base — 22,427-record alumni directory
     AboutPage.jsx            # About / info page
+    LoginPage.jsx            # Google sign-in
     roster/
       ImportModal.jsx
       ColumnsModal.jsx
@@ -366,7 +409,15 @@ src/
     analytics/
       TpoAnalytics.jsx
       PlacementTrends.jsx    # Timeline / heatmap / tally / projections
-      ApolloUsage.jsx        # Per-user Apollo credit spend (email vs phone)
+      ApolloUsage.jsx        # Per-user Apollo spend (email vs phone) + day/week/month grain
+    alum/
+      AlumProfilePanel.jsx   # Right-side alum detail: contacts, calls, notes
+      AlumAssignmentTab.jsx  # Assign alum cohorts to PC members (incl. PcPicker)
+    admin/
+      TeamAccessSection.jsx  # Committee cards, Standing roles, Invited; Add/New-group modals
+      PageAccessSection.jsx  # Page + action access grid
+      FieldVisibilitySection.jsx
+      CollapsibleCard.jsx    # Shared collapsing wrapper for the admin sections
     intel/
       IntelTable.jsx         # Dense sortable table view
       CompanyDrawer.jsx      # Right-side detail panel (Overview/IIFT History/All Records/POC)
@@ -402,12 +453,41 @@ All shared UI primitives are in `src/components/UI.jsx`:
 9. **Intel records are never hard-deleted from the client** — soft-delete sets `_deleted: true`; only admin can hard-delete via Firestore console. The `useIntel` hook always queries `where('_deleted', '!=', true)`.
 10. **Intel dedup key** = `recruiterId + collegeName + placementYear + placementCycle + program` (all uppercased/normalised). Same company at different colleges = different docs. Do not change this key formula without migrating existing `_dedupKey` fields.
 11. **Intel IIFT benchmark window** = last 2 calendar years. Hardcoded in `useIntel.js` as `currentYear - 2`. Never extend to all-time without user confirmation — it would collapse the "IIFT Gap" signal.
+12. **The alumni workbook in Storage stays sealed** — `alum-base/**` is `allow read, write: if false` for every role including master admin. Never add a signed-URL callable, an admin download path, or a client read.
+13. **Alum phone/email never enter `searchText`** — `buildSearchText()` omits them so the search index cannot confirm a contact the caller may not read.
+14. **Alum contacts stay in the `contact` subcollection** — never denormalise phone/email onto the alum doc. Rules gate documents, not fields; moving them up grants them to everyone who can read the directory.
+15. **Per-alum assignment counts must include `manualPcIds`** — counting cohort rules alone ignores 5,969 manually-assigned alumni and shows every PC at zero.
+16. **Apollo caps are per-user AND account-wide** — 25 phone reveals/person/day, 500/day total, reserved in a single transaction with the per-user check first. Never relax one without the other.
+17. **`sw.js` must be served `no-cache, no-store, must-revalidate`** — in `firebase.json`. A cached service worker serves stale assets for its whole max-age, which is the "takes ages to load, needs multiple refreshes" bug.
+18. **Client writes to `pcGroups` and `roles` are denied outright** — role docs are created only by the `bootstrapOwnRole` callable, never self-minted. This closed a privilege-escalation hole where any Google account could write itself `{role:'admin', isMasterAdmin:true}`.
+19. **Officer checks go through `effectiveRole()`** — never a bare `role === 'convener'`, or the `{role:'committee', title:'convener'}` spelling silently loses its permissions.
 
 ---
 
-## Authorised Users (as of last sync)
+## Authorised Users
 
-All 20 users are in `config/authorizedUsers` on both staging and production:
+**Do not trust a hardcoded list here — read the live doc.** Membership changes
+through the Team Access UI without anyone editing this file, so a table in
+version control goes stale silently. The authority is
+`config/authorizedUsers` ({ `emails[]`, `roleMap{}` }) plus the `/roles/{uid}`
+docs.
+
+```bash
+# requires a service-account key:
+GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json node -e "
+  const a=require('firebase-admin');
+  a.initializeApp({credential:a.credential.applicationDefault(),projectId:'placement-management-6133f'});
+  a.firestore().doc('config/authorizedUsers').get().then(d=>console.log(JSON.stringify(d.data(),null,2)));
+"
+```
+
+**`roleMap` keys escape dots** — `jatin_d27@iift_edu`, not `jatin_d27@iift.edu`.
+A migration that writes real dots creates entries the allowlist never reads
+(this happened once and left 35 dead entries). Always normalise both spellings
+when looking a key up.
+
+The snapshot below was accurate at the last manual sync and is kept only as a
+rough shape of the team. Verify before relying on any row:
 
 | Email | Role |
 |---|---|
@@ -650,11 +730,77 @@ The **Outreach** tab (`/outreach`, `OutreachPage.jsx`) turns LinkedIn profiles i
 - **Search people** mode: `searchPeople` Cloud Function → Apollo `mixed_people/search` (via `mixed_companies/search` to resolve a company name → org id first). Returns **masked** results (first name + obfuscated last name, title, company, an Apollo person `id` — NO email/phone/LinkedIn). Spends no credits.
 - Pick results → **Fetch details** → `enrichContacts` enriches by Apollo `id` (or by pasted LinkedIn URL in "Paste URLs" mode) via `people/match`. Email is synchronous; phone is async — Apollo POSTs it to `apolloPhoneWebhook` minutes later, which fills the card live.
 
-**Cost controls (all enforced server-side):** ≤50 people/call, ≤25 phone reveals/call, rolling ≤600 Apollo calls/hr, account-wide **250 phone reveals/day** budget. Credit counters live in `/config/apolloUsage` (function-write-only). Already-enriched contacts are skipped (never pay twice).
+**Cost controls (all enforced server-side):** ≤50 people/call, ≤25 phone reveals/call, rolling ≤600 Apollo calls/hr, **25 phone reveals per person per day**, and a **500 phone reveals/day account-wide** budget. The per-person cap is checked FIRST, so one user cannot drain the shared pool. Both are reserved in a single Firestore transaction and unused slots are refunded after the call; the per-user counter lives at `/config/apolloUsage.phoneByUserDay.<IST-day>.<uid>` (function-write-only). Day keys are bucketed in IST (Asia/Kolkata), matching the analytics. Email enrichment has no per-user cap — only the shared credit budget. Already-enriched contacts are skipped (never pay twice).
 
 **Access:** page `outreach` + action `enrichContacts` are both in `CONFIGURABLE_PAGES`/`CONFIGURABLE_ACTIONS`, default admin|committee, grantable per-role (incl. TPO) via Team Access. `enrichContacts` is enforced in the Cloud Function reading the same `/config/actionAccess` doc the UI reads — a UI mis-grant can never let another role spend money. `outreachContacts` is `hasAnyRole()`-readable (like Intel), admin|committee writable.
 
 Key files: `src/pages/OutreachPage.jsx`, `src/lib/useOutreach.js`, `functions/index.js` (functions), `functions/apolloLimits.js` (pure logic). Contact cards paginate at 30/page.
+
+## Alum Base — alumni directory
+
+`/alum-base` (`AlumBasePage.jsx`) is a searchable directory of **22,427 alumni**
+seeded from the master workbook. It is the project's most sensitive dataset, so
+read the security model before changing anything here.
+
+### Three independent security layers
+
+Each one holds even if the other two are bypassed. This is deliberate — do not
+collapse them into a single check.
+
+1. **The source workbook is sealed.** `storage.rules` denies `alum-base/**` with
+   `allow read, write: if false` for **every** role, master admin included.
+   There is deliberately **no callable that vends a signed URL** and no
+   "admin can download" escape hatch — that is exactly how a whole-corpus leak
+   happens. Retrieving the file is an out-of-band act by a project owner via the
+   console or Admin SDK, which these rules do not govern.
+2. **Contacts live in a subcollection.** Firestore rules gate *documents*, not
+   *fields*, so phone and email cannot be hidden on the alum doc. They sit in
+   `/alumni/{id}/contact/{docId}`, denied outright without the `alum.contacts`
+   scope. TPO and Faculty Incharge may open the page and see names — they can
+   never read the subcollection.
+3. **`searchText` excludes phone and email.** `buildSearchText()` in
+   `src/lib/alumni.js` omits them on purpose, so a search index cannot be used
+   to confirm a contact detail the caller may not read. **Do not add them.**
+
+### Access
+
+Page `alumbase` is in `CONFIGURABLE_PAGES`, default
+`admin | committee | tpo | faculty_coordinator` — so TPO access is revocable from
+the Team Access grid. The six alum actions (`alumContacts`, `alumAssign`,
+`alumCalls`, `alumComment`, `alumDnc`, `writeAlum`) are in
+`CONFIGURABLE_ACTIONS`, default `admin | committee`.
+
+`importAlum` / `exportAlum` are **deliberately absent** from the configurable
+list: moving the whole corpus is not a grid toggle.
+
+### Cohorts and assignment
+
+Alumni are split into **alum cohorts** (year-wise or batch-wise) and assigned to
+PC members on the Assignment tab. Two assignment paths exist and both count:
+
+- **Cohort rules** — an alum matches a cohort's year/batch predicate.
+- **`manualPcIds`** — a per-alum manual override, for rows added later.
+
+Any code that totals assignments per PC **must count both**. Summing cohort
+rules alone ignores 5,969 manually-assigned alumni and reports every PC at zero.
+
+### Identity
+
+`alumniId()` hashes the email into the id alongside name + batch. The workbook
+has **521 name+batch collisions, 421 of them genuinely different people** —
+without the email hash those records collapse into each other and are lost.
+
+### Performance
+
+The list is filtered, sorted and paged in memory over all 22k rows. Sorting uses
+precomputed `nameKey` / `companyKey` fields rather than `localeCompare`, which
+measured **56× slower** — a full keystroke went 52.9 ms → 1.92 ms.
+
+Key files: `src/pages/AlumBasePage.jsx`, `src/pages/alum/`, `src/lib/alumni.js`
+(pure, 106 unit tests), `src/lib/useAlumni.js`, `src/components/AlumUI.jsx`.
+Plan: `docs/ALUM_BASE_PLAN.md`.
+
+---
 
 ## Roster — Quick Profile lookup
 

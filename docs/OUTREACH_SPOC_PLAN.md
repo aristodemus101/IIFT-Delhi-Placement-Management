@@ -1,6 +1,8 @@
 # Outreach — per-person phone limits + Primary SPOC
 
-Status: **plan**. Two independent changes in one area.
+Status: **SHIPPED**. Both changes are live: per-person phone caps (25/person/day
+alongside 500/day account-wide) and Primary SPOC / Important marking with
+filtering and a dedicated tab. Kept as the design record.
 
 ---
 

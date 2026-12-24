@@ -1,7 +1,14 @@
-# IAM rebuild — PC groups, officer roles and scopes
+# IAM — PC groups, officer roles and scopes
 
-Status: **design, approved for phased implementation.** Supersedes the
-role-string model in `src/lib/permissions.js` + `src/lib/usePermissions.js`.
+Status: **LIVE IN PRODUCTION.** Phases 0–4 are implemented, deployed and in use;
+phase 5 (retiring the legacy grid path) is not started. This is the **normative
+reference** for the authorization model — where it and the code disagree, the
+code is the bug, except where this document explicitly flags an item as
+not-yet-done.
+
+Supersedes the role-string model in `src/lib/permissions.js` +
+`src/lib/usePermissions.js`, which still runs in parallel for the four original
+roles.
 
 > This system is **live, with real placement data**. Every phase below keeps
 > the existing role checks working; the old path is removed only once the new
@@ -91,6 +98,30 @@ the elevated ones. They are separate roles for accountability, display and
 audit attribution, not as a power gradient. Encoding a hierarchy between them
 would mean inventing one the committee does not enforce.
 
+#### Titles — the second spelling of an office
+
+An office can be stored two ways, and **both are live**:
+
+| Spelling | Example | Status |
+|---|---|---|
+| Officer **role** | `{ role: 'convener' }` | Legacy. ~34 live role docs use it; `firestore.rules` reads it. |
+| Role + **title** | `{ role: 'committee', title: 'convener' }` | Current model. |
+
+The title model is what the committee actually is: *everyone in the PC is a
+Committee Member; three of them also hold an office*. That is a better fit than
+three separate roles carrying identical scope sets.
+
+`effectiveRole({ role, title })` in `src/lib/iam.js` maps a title onto the
+officer role the scope engine already understands, so the two spellings behave
+**identically** and coexist. `displayRole()` is what the UI renders.
+
+**Consequences for anyone changing this code:**
+
+- Never branch on a bare `role === 'convener'` — always go through
+  `effectiveRole`, or the title spelling silently loses its permissions.
+- Migrating the ~34 legacy docs off officer roles is a separate, riskier change.
+  It is **not** to be done as a side effect of unrelated work.
+
 ### 2.3 Scopes
 
 Scopes are the rebuild's substance: authorization stops being a role string
@@ -104,8 +135,17 @@ intel.read         intel.write         intel.upload      intel.delete
 outreach.read      outreach.write      outreach.enrich
 tpo.write          tpo.viewAll
 financials.read                        -- ctc / stipend
+alum.read          alum.assign         alum.contacts     alum.calls
+alum.comment       alum.dnc            alum.write        alum.import
+alum.export
 iam.read           iam.write           -- the roster itself
 ```
+
+**`alum.contacts` is deliberately a scope of its own.** Alumni phone and email
+live in `/alumni/{id}/contact/{docId}`, a subcollection that rules deny without
+it — because Firestore rules gate *documents*, not *fields*. A role can read the
+directory and still be unable to read a single contact detail. TPO and Faculty
+Incharge are exactly that case.
 
 Role → scope mapping lives in exactly one place per tier (`src/lib/iam.js`,
 `firestore.rules`, `functions/iam.js`), and a test asserts all three agree.
@@ -128,6 +168,11 @@ Role → scope mapping lives in exactly one place per tier (`src/lib/iam.js`,
 | tpo.write | - | - | Y | Y | - |
 | tpo.viewAll | - | - | Y | - | Y |
 | financials.read | - | - | Y | - | - |
+| alum.read | Y | Y | Y | Y | Y |
+| alum.contacts | Y | Y | Y | **-** | **-** |
+| alum.assign / calls / comment / dnc | Y | Y | Y | - | - |
+| alum.write | - | Y | Y | - | - |
+| alum.import / export | - | - | Y | - | - |
 | iam.read | - | Y | Y | - | Y |
 | iam.write | master admins only — see below | | | | |
 
@@ -210,14 +255,13 @@ Each phase ships independently, is reversible, and leaves the app working.
 
 ### Status
 
-Phases 0-4 are implemented and committed on `feature/iam-rebuild`. Nothing has
-been deployed: `firestore.rules` and `functions/iam.js` both need a deploy,
-**rules first**, before the Committees UI can do anything in production.
+Phases 0–4 are **implemented, merged and deployed to production**, rules first.
+Phase 5 (retiring the legacy resolver and migrating the grid to scopes) is not
+started — the grid still drives `config/pageAccess` / `actionAccess` /
+`rolePermissions` for the four original roles, which continue to work.
 
-The role grid does not yet offer the three officer roles as columns
-(`CONFIGURABLE_ROLES` is still `committee` / `faculty_coordinator` / `tpo`).
-Officers get their access from the scope matrix, so the grid is only needed to
-*override* it; adding them there is part of phase 5.
+Officers take their access from the scope matrix, so the grid is only needed to
+*override* it; adding them as grid columns is part of phase 5.
 
 Rules deploy before dependent app code at every step.
 
@@ -225,17 +269,23 @@ Rules deploy before dependent app code at every step.
 
 - **R1 — live data.** Mitigated by the shim in Phase 1: the new resolver must
   agree with the old one for every existing role before anything is removed.
-- **R2 — bootstrap hole (existing, not introduced).** `roles/{uid}` is
-  client-creatable today with a client-side allowlist. Phase 3 closes it. Until
-  then it remains exactly as risky as it is now — the rebuild does not widen
-  it, and this should be prioritised.
+- **R2 — bootstrap hole. CLOSED.** `roles/{uid}` used to be client-creatable
+  (`allow create: if isAuthed() && request.auth.uid == uid`), which let *any*
+  Google account mint itself `{ role: 'admin', isMasterAdmin: true }`. Five
+  exploit tests were written first and all succeeded against the old rules.
+  Client creation is now denied outright (`allow create: if false`); a
+  first-login role doc comes only from the `bootstrapOwnRole` callable.
+  `AuthContext` no longer self-creates role docs and signs out any user whose
+  doc has `active === false`, so a suspension takes effect immediately.
 - **R3 — tenure is not enforced** (approved decision). `tenureEnd` is stored
   and surfaced; ending a cohort is manual. A forgotten handover leaves a PC
   with full access indefinitely. Switching to enforced expiry later is a
   one-line rule change plus a test flip.
-- **R4 — no rules tests exist in this repo.** 864 client tests, zero emulator
-  tests, so `firestore.rules` is currently unverified. Phase 2 adds them;
-  until then rule changes are the least-protected part of the system.
+- **R4 — no rules tests. CLOSED.** `npm run test:rules` now runs the Firestore
+  rules + IAM callable suites against the emulator (needs a JDK).
+  `tests/rules/current.test.js` is a **characterization** suite: it pins what
+  the rules did before the rebuild, so a change that moves an existing role's
+  access fails loudly. Run it before touching `firestore.rules`.
 - **R5 — 25 pre-existing test failures** in `layout.test.jsx` — *fixed in
   phase 4.* Node 22 exposes an experimental global `localStorage` that is
   undefined without `--localstorage-file`, and it shadows jsdom's, so

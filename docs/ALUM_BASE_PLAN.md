@@ -1,6 +1,9 @@
 # Alum Base — implementation plan
 
-Status: **plan, pending approval**. Nothing below is built yet.
+Status: **SHIPPED**. Built, deployed to production and seeded with the real
+master workbook (22,427 alumni). This document is kept as the design record and
+rationale — particularly §2–3, which explain *why* the security model is shaped
+the way it is. For what the code does today, see `../CLAUDE.md` → *Alum Base*.
 
 ---
 

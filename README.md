@@ -4,6 +4,22 @@ A batch placement management system built with React + Firebase for the IIFT Del
 
 ---
 
+## What's in it
+
+| Module | What it does |
+|---|---|
+| **Roster** | Student records per cohort: filters, sort, CSV/Excel import, Quick Profile lookup |
+| **Placed** | Placed students, by summer and final cycle |
+| **Activity** | Opportunities and recruitment pipeline |
+| **Intel** | Recruiter intelligence — which companies hire at which colleges, benchmarked against IIFT |
+| **Outreach** | LinkedIn → contact enrichment via Apollo, with SPOC marking and per-user credit caps |
+| **Alum Base** | 22,427-record alumni directory with cohort assignment to PC members |
+| **Analytics** | Placement trends, TPO activity, Apollo credit spend by day/week/month |
+| **Approvals** | Two-person approval queue for imports, placements and deletions |
+| **Team Access** | Roles, page/action permissions, PC groups, cohorts |
+
+---
+
 ## Live URLs
 
 | Environment | URL | When to use |
@@ -17,33 +33,55 @@ A batch placement management system built with React + Firebase for the IIFT Del
 
 This project uses **GitHub Actions** for automated deployments. You never need to run build or deploy commands manually.
 
+There are **two independent deploy tracks**, and this is the most important
+thing to understand about the project:
+
+| What | How it deploys | Trigger |
+|---|---|---|
+| **Frontend** (the website, everything in `src/`) | GitHub Actions, automatic | push to `main` |
+| **Cloud Functions + Firestore rules** | **Manual** `firebase deploy` | run by a human |
+
+**A push to `main` deploys the frontend only.** If you changed
+`functions/index.js` or `firestore.rules`, you must deploy those by hand (see
+*Deploying Firebase rules or functions* below). Forgetting this is why a new
+feature can appear in the UI but error at runtime.
+
+### Frontend track
+
 ```
 [Make changes on your machine]
          ↓
-git push origin staging
+npm run build && npx vitest run      ← verify locally first
          ↓
-GitHub automatically builds and deploys → staging.web.app
+git push origin main
          ↓
-Test your changes on staging
+GitHub builds and deploys → iiftd-pc.web.app
+AND tags the next patch version + creates a release with a changelog
          ↓
-Open a Pull Request: staging → main on GitHub
-         ↓
-GitHub posts a temporary preview URL on the PR (lasts 7 days)
-         ↓
-Merge the PR
-         ↓
-GitHub automatically builds and deploys → iiftd-pc.web.app
-AND creates a versioned release (v1.0.1, v1.0.2, ...) with a changelog
+gh run list --limit 5                ← watch until ✓ completed success
 ```
 
-**The golden rule: never push directly to `main`. Always go through `staging` first.**
+**Production is live only when the run reports `✓ completed success`.** A green
+build with a failed deploy step still shows as a failed run, and the site does
+**not** update.
+
+### Which branch
+
+Day-to-day work goes **directly to `main`**. The branches still exist and are
+wired up, and you should use them for anything risky:
+
+- push to **`staging`** → deploys to the staging project. Use this for schema
+  changes, permission changes, or anything touching import logic.
+- open a **pull request** → GitHub posts a temporary preview URL (7-day expiry).
+
+**Never push to production without the user's explicit confirmation.**
 
 ---
 
 ## Setting up locally
 
 ### Prerequisites
-- Node.js 20+
+- Node.js 22+ (hard requirement — `firebase-tools` v16+ refuses to run on Node 20)
 - A Google account that is on the authorized team list
 
 ### Steps
@@ -105,9 +143,16 @@ The CI/CD pipeline requires three secrets set in **GitHub → Settings → Secre
 
 | Secret | What it is |
 |---|---|
-| `FIREBASE_SERVICE_ACCOUNT_PRODUCTION` | Service account JSON from the production Firebase project |
-| `FIREBASE_SERVICE_ACCOUNT_STAGING` | Service account JSON from the staging Firebase project |
-| `VITE_GEMINI_KEY` | The Gemini API key |
+| `FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MANAGEMENT_6133F` | Service account JSON for the **production** project. The name is derived from the project id — `deploy-production.yml` references it exactly, so renaming it breaks the deploy. |
+| `FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MGMT_STAGING` | Service account JSON for the **staging** project. |
+| `VITE_GEMINI_KEY` | The Gemini API key. Injected at build time — never add it to a build command by hand. |
+
+If the **Build** step passes but **Deploy** fails with `PERMISSION_DENIED` on
+`firebasehosting.googleapis.com`, the service account lost access. Run
+`firebase use production` **first**, then `firebase init hosting:github` —
+running it against staging generates a staging secret, which is the usual
+mistake. Alternatively grant the account **Firebase Hosting Admin** +
+**Service Usage Consumer** in GCP IAM.
 
 To get a service account JSON:
 1. Firebase Console → select the project → gear icon → **Project Settings**
@@ -141,16 +186,29 @@ git push origin main
 
 ## Roles and access
 
-Roles are managed in the **Admin** page inside the app. There are four roles:
+Roles are managed on the **Team Access** page inside the app. There are seven
+roles, plus a separate master-admin flag.
 
 | Role | What they can do |
 |---|---|
-| **Master Admin** | Everything. Can manage roles, approve changes, delete cohorts. Only one person. |
-| **Admin** | Can propose and approve changes (import students, place, delete). |
-| **Committee** | Can propose changes but cannot approve their own — needs a second admin. |
-| **Viewer** | Read-only access. |
+| **Admin** | Everything except what master admin gates. Approves changes, deletes students, sees financial figures. |
+| **Convener** / **Treasurer** / **Assistant to the Convener** | The three PC offices. Identical permissions: everything a committee member can do, plus approving placement changes, writing student records and managing intel. They do **not** get student deletion or financial figures. Separate roles for accountability and audit attribution, not a power gradient. |
+| **Committee Member** | Proposes changes but cannot approve them. Full day-to-day access to Intel, Outreach and Alum Base. |
+| **TPO** | Own outreach entries. Read-only elsewhere. Can see alumni names but **never** their phone or email. |
+| **Faculty Incharge** | Analytics (TPO tab). Read-only. |
 
-The master admin email is set in `src/lib/roleConfig.js`. Admins and pre-seeded viewers are also listed there.
+**Master admin** is a separate flag, not a role — a user can be `admin` without
+it, and there can be **more than one**. Master admins bypass the allowlist and
+can toggle the flag on other admins. The list is in `src/lib/roleConfig.js` →
+`MASTER_ADMIN_EMAILS`. **The last active master admin cannot be removed, by any
+path.**
+
+Access is **scope-based**: a role maps to a set of scopes, and each check asks
+whether the caller holds the scope. Page and action access can be narrowed
+per-role from the Team Access grid — never widened beyond `admin`. The normative
+reference is [`docs/IAM.md`](docs/IAM.md).
+
+There is no "Viewer" role.
 
 ---
 
@@ -167,24 +225,36 @@ placement-mgmt/
 ├── src/
 │   ├── lib/
 │   │   ├── firebase.js         ← Firebase config + project selection logic
-│   │   ├── roleConfig.js       ← Admin/viewer email lists
+│   │   ├── iam.js              ← Role → scope matrix (pure data)
+│   │   ├── permissions.js      ← Page/action/field tables, Team Access grid
+│   │   ├── usePermissions.js   ← Runtime permission hook
+│   │   ├── roleConfig.js       ← MASTER_ADMIN_EMAILS
 │   │   ├── AuthContext.jsx     ← Auth state + role loading
 │   │   ├── BatchContext.jsx    ← Active cohort state
 │   │   ├── PendingChangesContext.jsx  ← Proposal/approval workflow
-│   │   ├── gemini.js           ← AI parsing for opportunities
-│   │   └── useOpportunities.js ← Opportunity CRUD
+│   │   ├── firestoreCache.js   ← Shared-socket + fetch-once caching
+│   │   ├── alumni.js           ← Alum Base pure helpers
+│   │   ├── intel.js            ← Intel mapping, dedup, fuzzy match
+│   │   └── gemini.js           ← Column auto-mapping for the Remapper
 │   ├── components/
 │   │   ├── Layout.jsx          ← Sidebar + nav shell
-│   │   └── UI.jsx              ← Shared UI components
+│   │   ├── UI.jsx              ← Shared UI components
+│   │   └── AlumUI.jsx          ← Search, combobox, pager, toast
 │   ├── pages/
-│   │   ├── AdminPage.jsx       ← Role management, cohort management
+│   │   ├── AdminPage.jsx       ← Team Access, page/action grid, cohorts
 │   │   ├── DashboardPage.jsx   ← Stats overview
-│   │   ├── RosterPage.jsx      ← Student list + filters
+│   │   ├── RosterPage.jsx      ← Student list + filters + import
 │   │   ├── ActivityPage.jsx    ← Opportunities tracker
 │   │   ├── PlacedPage.jsx      ← Placed students
+│   │   ├── IntelPage.jsx       ← Recruiter intelligence
+│   │   ├── OutreachPage.jsx    ← Apollo contact enrichment
+│   │   ├── AlumBasePage.jsx    ← Alumni directory
 │   │   ├── AnalyticsPage.jsx   ← Placement analytics
 │   │   └── ApprovalsPage.jsx   ← Pending change approvals
 │   └── main.jsx
+├── docs/
+│   ├── IAM.md                  ← Normative authorization reference
+│   └── ARCHITECTURE.md         ← System shape and data flow
 ├── firestore.rules             ← Firestore security rules
 ├── storage.rules               ← Storage security rules
 ├── firebase.json               ← Hosting + functions config
@@ -214,18 +284,61 @@ Always deploy rules to staging first and test before doing production.
 
 ## Common tasks
 
-### Add a new admin
-1. Ask them to sign in to the app once (so their account is created)
-2. Go to **Admin page** → find their name → change role to **Admin**
+### Add a new team member
+1. Go to **Team Access** → **Add person** → enter their email and pick a role.
+2. They can be added **before** they have ever signed in — the allowlist
+   (`config/authorizedUsers`) is read on first login, so the role is waiting
+   for them.
 
-### Add a new cohort
-1. Go to **Admin page** → **Cohorts** section → **New Cohort**
+### Add a new cohort of committee members
+**Team Access** → **New group**. A PC group (e.g. `PC2628`) records who
+administers; a *batch* records which students are administered. They are
+different things.
+
+### Add a new student cohort
+1. Go to **Team Access** → **Cohorts** section → **New Cohort**
 2. Import students via the **Import** button on the Roster page
 
 ### Update the Gemini API key
 1. Update `.env.local` locally (for dev)
 2. Update the `VITE_GEMINI_KEY` secret in GitHub (for CI builds)
 3. Push any commit to trigger a rebuild — the new key will be baked in
+
+---
+
+## Running the tests
+
+```bash
+npx vitest run          # unit + permission-parity suites
+npm run test:rules      # Firestore rules against the emulator
+```
+
+`test:rules` needs a JDK:
+
+```bash
+brew install openjdk
+export JAVA_HOME=$(brew --prefix openjdk)
+```
+
+Run the rules suite **before** touching `firestore.rules`. It is a
+characterization suite — it pins existing behaviour, so a change that moves any
+role's access fails loudly rather than silently.
+
+---
+
+## A note on dependencies
+
+If you regenerate `package-lock.json`, use **npm 10.8.2** (Node 20's npm), not
+npm 11. npm 11 drops `"optional": true` from 26 of the 49 `@esbuild/*` platform
+packages, and `npm ci` then fails on the Linux CI runner with
+`EBADPLATFORM ... Unsupported platform for @esbuild/netbsd-arm64`.
+
+Only *generation* is version-sensitive — the resulting lockfile installs fine
+under Node 22. Verify with exactly what CI runs:
+
+```bash
+npm ci && npm run build && npx vitest run
+```
 
 ---
 

@@ -1,5 +1,9 @@
 # Team Access — final consolidation
 
+Status: **SHIPPED**. The duplicate member table is gone; the page is now
+committee cards + Standing roles + Invited, with collapsible Page/Action access
+and Field visibility sections. Kept as the design record.
+
 ## The problem
 
 The page still has **two** ways to manage the same people, which is the exact

@@ -1,5 +1,9 @@
 # Fixing refetch-on-every-tab-switch
 
+Status: **SHIPPED**. Implemented as `src/lib/firestoreCache.js`
+(`useLiveCollection` / `useCachedCollection` / `freshnessLabel`). Kept as the
+design record and the measurement that motivated it.
+
 ## The measurement
 
 Every data hook in the app follows the same shape:

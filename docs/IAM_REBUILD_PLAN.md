@@ -1,6 +1,8 @@
 # Team Access rebuild — plan
 
-Status: **plan, pending approval**. Nothing below is built yet.
+Status: **SHIPPED**. The scope engine, the three PC offices and the Team Access
+rebuild are all live. This is the design record; the normative reference for the
+model as built is [`IAM.md`](IAM.md).
 
 ---
 
