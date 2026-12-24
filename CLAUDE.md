@@ -328,7 +328,6 @@ before touching `firestore.rules`.
 | `/alumCohorts/{cohortId}` | Alum cohort definitions (year-wise / batch-wise groupings) |
 | `/alumCohortAssignments/{cohortId}` | Which PC member owns which alum cohort |
 | `/alumPcs/{pcId}` | PC members available for alum assignment |
-| ~~`/alumniAssignments/{id}`~~ | **Dead.** A rule block exists in `firestore.rules` but no code reads or writes this collection — assignment goes through `alumCohortAssignments` + per-alum `manualPcIds`. Left in place rather than removed as a drive-by; verify it is empty before deleting the block. |
 
 ---
 
@@ -458,9 +457,11 @@ All shared UI primitives are in `src/components/UI.jsx`:
 14. **Alum contacts stay in the `contact` subcollection** — never denormalise phone/email onto the alum doc. Rules gate documents, not fields; moving them up grants them to everyone who can read the directory.
 15. **Per-alum assignment counts must include `manualPcIds`** — counting cohort rules alone ignores 5,969 manually-assigned alumni and shows every PC at zero.
 16. **Apollo caps are per-user AND account-wide** — 25 phone reveals/person/day, 500/day total, reserved in a single transaction with the per-user check first. Never relax one without the other.
-17. **`sw.js` must be served `no-cache, no-store, must-revalidate`** — in `firebase.json`. A cached service worker serves stale assets for its whole max-age, which is the "takes ages to load, needs multiple refreshes" bug.
-18. **Client writes to `pcGroups` and `roles` are denied outright** — role docs are created only by the `bootstrapOwnRole` callable, never self-minted. This closed a privilege-escalation hole where any Google account could write itself `{role:'admin', isMasterAdmin:true}`.
-19. **Officer checks go through `effectiveRole()`** — never a bare `role === 'convener'`, or the `{role:'committee', title:'convener'}` spelling silently loses its permissions.
+17. **`sw.js` must be served `no-cache, no-store, must-revalidate`** — in `firebase.json`. A cached service worker serves stale assets for its whole max-age. This was the *first* half of the "takes ages to load, needs multiple refreshes" bug.
+18. **`navigateFallback` must stay `null`** — in `vite.config.js`. It registers a `NavigationRoute` that serves the **precached** `index.html` cache-first, so the SW answers navigations before the network and the `no-cache` header on `/index.html` never applies. That was the *second* half of the stale-page bug. Workbox matches routes in registration order and emits the NavigationRoute first, so it shadows the NetworkFirst route entirely. **Omitting the key is not enough — vite-plugin-pwa injects it by default.** Pinned by `src/__tests__/swStrategy.test.js`.
+19. **Never switch `registerType` to `'autoUpdate'`** — it forces `skipWaiting`, activating a new SW under an already-rendered page. Every page here is lazy-loaded (`App.jsx`), so the old page can then request chunk hashes the new deploy no longer has: a white screen mid-session. Updates wait; `PwaUpdatePrompt.jsx` decides when to apply them.
+20. **Client writes to `pcGroups` and `roles` are denied outright** — role docs are created only by the `bootstrapOwnRole` callable, never self-minted. This closed a privilege-escalation hole where any Google account could write itself `{role:'admin', isMasterAdmin:true}`.
+21. **Officer checks go through `effectiveRole()`** — never a bare `role === 'convener'`, or the `{role:'committee', title:'convener'}` spelling silently loses its permissions.
 
 ---
 

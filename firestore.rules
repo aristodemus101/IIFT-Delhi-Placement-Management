@@ -431,14 +431,6 @@ service cloud.firestore {
       }
     }
 
-    // Which PC member owns which alum. One doc per (alum x PC) so the PC strip
-    // can count without loading alumni, and so assignment is a 1-write op.
-    // Readable by every role because the strip shows everyone's load.
-    match /alumniAssignments/{assignmentId} {
-      allow read:   if canReadAlumni();
-      allow create, update, delete: if canAssignAlumni();
-    }
-
     // ── Alum cohorts ────────────────────────────────────────────────────────
     // A cohort is a NAMED RULE over passing year ("2008", "1990s", "Unknown
     // year"), not stored membership — so adding an alum to a year a PC already

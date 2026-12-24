@@ -150,33 +150,26 @@ describe('alumni — record writes', () => {
   })
 })
 
-describe('alumniAssignments — splitting alums between PCs', () => {
+describe('alumniAssignments — removed collection', () => {
+  // This collection was specified in the original plan but never built:
+  // assignment is a cohort RULE over passing year (alumCohortAssignments) plus
+  // a per-alum manualPcIds override, so there is no per-(alum x PC) doc. The
+  // rule block was dead code and was removed.
+  //
+  // Pinned as denied so a future change cannot quietly revive it without also
+  // reviving the code and the access model that justify it.
   const aPath = `alumniAssignments/${ALUM_ID}__divyaansh_d27`
 
-  it('lets PC roles assign and unassign', async () => {
-    for (const role of CONTACT_ROLES) {
-      await seedRole(env, `a_${role}`, role)
-      await assertSucceeds(
-        db(`a_${role}`).doc(`alumniAssignments/${ALUM_ID}__${role}`)
-          .set({ alumniId: ALUM_ID, pcEmail: `${role}@iift.edu`, assignedBy: `a_${role}` })
-      )
-    }
+  it('denies reads to every role, including admin', async () => {
+    await seedRole(env, 'rm_admin', 'admin')
+    await assertFails(db('rm_admin').doc(aPath).get())
   })
 
-  it('refuses assignment from roles outside the PC', async () => {
-    for (const role of NO_CONTACT_ROLES) {
-      await seedRole(env, `na_${role}`, role)
-      await assertFails(
-        db(`na_${role}`).doc(aPath)
-          .set({ alumniId: ALUM_ID, pcEmail: 'x@iift.edu', assignedBy: `na_${role}` })
-      )
-    }
-  })
-
-  it('lets every recognised role READ assignments (the PC strip needs counts)', async () => {
-    await seedDoc(env, aPath, { alumniId: ALUM_ID, pcEmail: 'd@iift.edu' })
-    await seedRole(env, 'r_fac', 'faculty_coordinator')
-    await assertSucceeds(db('r_fac').doc(aPath).get())
+  it('denies writes to every role, including admin', async () => {
+    await seedRole(env, 'rm_admin_w', 'admin')
+    await assertFails(
+      db('rm_admin_w').doc(aPath).set({ alumniId: ALUM_ID, pcEmail: 'x@iift.edu' })
+    )
   })
 })
 

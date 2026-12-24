@@ -117,7 +117,7 @@ sync: `src/lib/iam.js`, `functions/iam.js`, `firestore.rules` — plus the
 | `/alumni/{id}/contact/private` | **phone[], email[]** | `alum.contacts` | `alum.write` |
 | `/alumni/{id}/comments/{cid}` | author, body, createdAt | `alum.read` | `alum.comment` |
 | `/alumni/{id}/calls/{cid}` | pc, status, note, loggedBy | `alum.read` | `alum.calls` |
-| `/alumniAssignments/{alumId_pc}` | alumId, pcName, assignedBy | `alum.read` | `alum.assign` |
+| ~~`/alumniAssignments/{alumId_pc}`~~ | — | — | — | **Never built.** Assignment became a cohort *rule* over passing year (`alumCohortAssignments`) plus a per-alum `manualPcIds` override, so no per-(alum × PC) doc is needed. Its rule block was removed; `tests/rules/alumBase.test.js` pins the path as denied. |
 | `/config/alumAccess` | per-feature overrides | `alum.read` | admin |
 
 **Why contacts are a subcollection:** Firestore rules gate documents, not
