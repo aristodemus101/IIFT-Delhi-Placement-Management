@@ -19,3 +19,7 @@ skills-lock.json
 # Local placement source spreadsheets (contain student PII — never commit)
 Placement_Status*.xlsx
 *.xlsx
+
+# SIP import payload exported from the COMBINED Google Sheet (contains student
+# names, emails and stipends — never commit).
+sip-combined-*.json

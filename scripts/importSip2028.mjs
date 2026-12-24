@@ -1,5 +1,15 @@
-// One-off: apply Summer (SIP) placement status for batch 2028 (IB + BA) from
-// "Placement_Status_SIP_2026-2028 (1).xlsx" onto EXISTING student docs.
+// Apply Summer (SIP) placement status for batch 2028 (IB + BA) onto EXISTING
+// student docs.
+//
+// TWO SOURCES, same downstream logic:
+//   --file  <x.xlsx>   the original workbook, read as separate IB / BA sheets
+//   --json  <x.json>   rows exported from the COMBINED Google Sheet, as a
+//                      raw array-of-arrays (header row FIRST, then data).
+//                      Rows are routed to a cohort by their "Program" column,
+//                      so one flat sheet covers both IB and BA.
+//
+// The COMBINED sheet is the live source of truth
+// (Placement_Status_SIP_2026-2028), so --json is the current path.
 //
 // Matches live students by official email (primary) then roll+cohort (fallback).
 // NEVER creates a student doc — unmatched rows are reported, not inserted.
@@ -12,7 +22,7 @@
 // Usage:
 //   GOOGLE_APPLICATION_CREDENTIALS=/path/sa.json \
 //   node --experimental-vm-modules scripts/importSip2028.mjs \
-//     --file "Placement_Status_SIP_2026-2028 (1).xlsx" \
+//     --json combined.json \
 //     --project placement-mgmt-staging        # dry-run
 //   ... same + --commit                        # actually write
 //
@@ -38,7 +48,9 @@ const getArg = (name, def = undefined) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : def
 }
 const COMMIT = args.includes('--commit')
-const FILE = getArg('file', 'Placement_Status_SIP_2026-2028 (1).xlsx')
+const JSON_FILE = getArg('json', '')
+const FILE = getArg('file', JSON_FILE ? '' : 'Placement_Status_SIP_2026-2028 (1).xlsx')
+if (!JSON_FILE && !FILE) { console.error('Pass --json <rows.json> or --file <book.xlsx>'); process.exit(1) }
 const PROJECT = getArg('project', process.env.GCLOUD_PROJECT || '')
 if (!PROJECT) { console.error('Missing --project (e.g. placement-mgmt-staging or placement-management-6133f)'); process.exit(1) }
 
@@ -118,6 +130,56 @@ function readSheet(wb, name) {
   return out
 }
 
+// Read the COMBINED sheet: one flat table for both programmes, exported as a
+// raw array-of-arrays with the HEADER ROW FIRST.
+//
+// Unlike the per-sheet workbook, rows here carry a "Program" column (IB / BA)
+// and that is what decides the cohort. Returns { [cohortId]: rows[] } so the
+// caller can treat it exactly like the per-sheet path.
+function readCombined(values) {
+  if (!Array.isArray(values) || values.length < 2) throw new Error('COMBINED json: expected [header, ...rows]')
+  // Header labels carry stray newlines in the sheet ("SIP Stipend \n In Lakhs").
+  const header = values[0].map(h => clean(h).replace(/\s+/g, ' '))
+  const iProgram = header.findIndex(h => /^program$/i.test(h))
+  if (iProgram < 0) throw new Error('COMBINED json: no "Program" column')
+
+  const out = {}
+  const unknownProgram = []
+  for (let i = 1; i < values.length; i++) {
+    const arr = values[i]
+    if (!arr) continue
+    const roll = clean(arr[0]); const nameV = clean(arr[1])
+    if (!roll && !nameV) continue
+
+    const obj = {}
+    header.forEach((h, idx) => { if (h) obj[h] = arr[idx] })
+
+    const programme = clean(obj['Program']).toUpperCase()
+    const cohort = SHEET_COHORT[programme]
+    if (!cohort) { unknownProgram.push(`${roll} ${nameV} (Program="${programme}")`); continue }
+
+    const status = clean(obj['SIP Status']).toLowerCase()
+    ;(out[cohort] ||= []).push({
+      roll,
+      name: nameV,
+      email: clean(obj['Official Mail ID']).toLowerCase(),
+      status,
+      // Only "placed" is applied. "Pending" and "Signed Out" are left ALONE
+      // rather than written as false: this script adds SIP results, it does
+      // not un-place anyone, and a blank in a tracking sheet is not an
+      // instruction to clear a record.
+      placed: status === 'placed',
+      placement: status === 'placed' ? buildPlacement(obj) : null,
+    })
+  }
+
+  if (unknownProgram.length) {
+    console.log(`\n   \u26a0 ${unknownProgram.length} row(s) skipped \u2014 unrecognised Program:`)
+    unknownProgram.forEach(r => console.log(`      - ${r}`))
+  }
+  return out
+}
+
 // From a live student doc, pull official email + roll defensively.
 const EMAIL_FIELDS = ['official_email', 'Official Email ID (d27/ba27)', 'Official Institute Email ID', 'Official Mail ID']
 const ROLL_FIELDS = ['roll', 'Roll No.', 'Roll No', 'Roll']
@@ -136,19 +198,28 @@ function docRoll(d) {
 async function main() {
   console.log(`\n=== SIP 2028 import ===`)
   console.log(`project: ${PROJECT}   mode: ${COMMIT ? 'COMMIT (writing)' : 'DRY-RUN (no writes)'}`)
-  console.log(`file:    ${FILE}\n`)
+  console.log(`source:  ${JSON_FILE ? `${JSON_FILE} (COMBINED sheet)` : FILE}\n`)
 
-  const wb = XLSX.read(readFileSync(path.resolve(repoRoot, FILE)), { type: 'buffer', cellDates: true })
+  // Resolve both sources to the same shape: { cohortId: rows[] }.
+  let byCohort
+  if (JSON_FILE) {
+    const values = JSON.parse(readFileSync(path.resolve(repoRoot, JSON_FILE), 'utf8'))
+    byCohort = readCombined(values)
+  } else {
+    const wb = XLSX.read(readFileSync(path.resolve(repoRoot, FILE)), { type: 'buffer', cellDates: true })
+    byCohort = {}
+    for (const [sheet, cohort] of Object.entries(SHEET_COHORT)) byCohort[cohort] = readSheet(wb, sheet)
+  }
 
   admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT })
   const fs = admin.firestore()
 
   let grandMatched = 0, grandUnmatched = 0, grandWrites = 0
 
-  for (const [sheet, cohort] of Object.entries(SHEET_COHORT)) {
-    const rows = readSheet(wb, sheet)
+  for (const [cohort, rows] of Object.entries(byCohort)) {
     const placedRows = rows.filter(r => r.placed)
-    console.log(`\n── ${sheet} → ${cohort} ──  (${rows.length} rows, ${placedRows.length} placed)`)
+    const skipped = rows.length - placedRows.length
+    console.log(`\n── ${cohort} ──  (${rows.length} rows, ${placedRows.length} placed, ${skipped} not placed — left untouched)`)
 
     // Load live students for this cohort.
     const snap = await fs.collection('students').where('cohort', '==', cohort).get()
