@@ -20,7 +20,9 @@
 // DRY-RUN BY DEFAULT. Nothing is written unless --commit is passed.
 //
 // Usage:
-//   GOOGLE_APPLICATION_CREDENTIALS=/path/sa.json \
+//   # Reuses the Firebase CLI login — no service-account key needed:
+//   export GOOGLE_APPLICATION_CREDENTIALS=$(ls ~/.config/firebase/*application_default_credentials.json | head -1)
+//
 //   node --experimental-vm-modules scripts/importSip2028.mjs \
 //     --json combined.json \
 //     --project placement-mgmt-staging        # dry-run
@@ -29,7 +31,7 @@
 // Resolve firebase-admin + xlsx from ../functions/node_modules and ./node_modules.
 
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -194,6 +196,28 @@ function docRoll(d) {
   return ''
 }
 
+// Shown whenever the Admin SDK has no usable credential. The Firebase CLI
+// already writes an `authorized_user` ADC file when you `firebase login`, and
+// the Admin SDK accepts it — so in most cases no service-account key needs to
+// be created at all.
+const CREDENTIAL_HELP = `This script writes to Firestore through the Admin SDK, which needs a credential.
+
+Option 1 — reuse the Firebase CLI login you already have (no key to create):
+
+  ls ~/.config/firebase/*application_default_credentials.json
+
+  export GOOGLE_APPLICATION_CREDENTIALS=~/.config/firebase/<that-file>.json
+
+Option 2 — standard gcloud application-default credentials:
+
+  gcloud auth application-default login
+
+Option 3 — a service-account key (Firebase Console -> Project Settings ->
+Service accounts -> Generate new private key), then point the variable at the
+downloaded file. Treat that file as a secret and keep it out of the repo.
+
+Then re-run this command. It is DRY-RUN unless you pass --commit.`
+
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
   console.log(`\n=== SIP 2028 import ===`)
@@ -209,6 +233,24 @@ async function main() {
     const wb = XLSX.read(readFileSync(path.resolve(repoRoot, FILE)), { type: 'buffer', cellDates: true })
     byCohort = {}
     for (const [sheet, cohort] of Object.entries(SHEET_COHORT)) byCohort[cohort] = readSheet(wb, sheet)
+  }
+
+  // Check the credential BEFORE touching Firestore. Without this the failure
+  // surfaces as a 20-line GoogleAuth stack trace, or — if someone pastes the
+  // usage line verbatim — an ENOENT on the literal "/path/to/sa.json".
+  const credPath = process.env.GOOGLE_APPLICATION_CREDENTIALS
+  if (credPath && !existsSync(credPath)) {
+    console.error(`\nGOOGLE_APPLICATION_CREDENTIALS points at a file that does not exist:\n  ${credPath}\n`)
+    if (/\/path\/to\//.test(credPath)) {
+      console.error('That is the placeholder from this script\'s usage comment. Replace it with a real path.\n')
+    }
+    console.error(CREDENTIAL_HELP)
+    process.exit(1)
+  }
+  if (!credPath) {
+    console.error('\nNo GOOGLE_APPLICATION_CREDENTIALS set.\n')
+    console.error(CREDENTIAL_HELP)
+    process.exit(1)
   }
 
   admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT })
