@@ -706,3 +706,112 @@ describe('URL state — a search is a link', () => {
       .toEqual(filterAlumni(data, filters).map((a) => a.id))
   })
 })
+
+// ── Usage bucketing ─────────────────────────────────────────────────────────
+import {
+  istDayKey, istWeekKey, istMonthKey, formatBucket, bucketUsage, bucketRows,
+} from '../lib/alumni'
+
+const at = (iso) => ({ toMillis: () => Date.parse(iso) })
+const parse = (d) => {
+  const n = (re) => Number(String(d || '').match(re)?.[1] || 0)
+  return { enriched: n(/enriched=(\d+)/), phoneRequested: n(/phoneRequested=(\d+)/) }
+}
+
+describe('IST bucketing', () => {
+  it('buckets by the IST day, not UTC', () => {
+    // 19:00 UTC on the 20th is 00:30 IST on the 21st.
+    expect(istDayKey(Date.parse('2026-12-20T19:00:00Z'))).toBe('2026-12-21')
+    expect(istDayKey(Date.parse('2026-12-20T18:00:00Z'))).toBe('2026-12-20')
+  })
+
+  it('starts weeks on Monday', () => {
+    // 2026-12-24 is a Thursday; its week starts Monday the 21st.
+    expect(istWeekKey(Date.parse('2026-12-24T06:00:00Z'))).toBe('2026-12-21')
+    expect(istWeekKey(Date.parse('2026-12-21T06:00:00Z'))).toBe('2026-12-21')
+    // Sunday belongs to the week that began the previous Monday.
+    expect(istWeekKey(Date.parse('2026-12-27T06:00:00Z'))).toBe('2026-12-21')
+    expect(istWeekKey(Date.parse('2026-12-28T06:00:00Z'))).toBe('2026-12-28')
+  })
+
+  it('buckets by month', () => {
+    expect(istMonthKey(Date.parse('2026-12-24T06:00:00Z'))).toBe('2026-12')
+    // Late-UTC on the last day of a month rolls into the next month in IST.
+    expect(istMonthKey(Date.parse('2026-11-30T19:00:00Z'))).toBe('2026-12')
+  })
+
+  it('formats each grain readably', () => {
+    expect(formatBucket('2026-12-24', 'day')).toMatch(/24 Dec/)
+    expect(formatBucket('2026-12-21', 'week')).toMatch(/^w\/c /)
+    expect(formatBucket('2026-12', 'month')).toMatch(/Dec 2026/)
+    expect(formatBucket('', 'day')).toBe('')
+  })
+})
+
+describe('bucketUsage', () => {
+  const entries = [
+    { at: at('2026-12-24T06:00:00Z'), by: { email: 'a@x.com' }, detail: 'enriched=3 phoneRequested=2' },
+    { at: at('2026-12-24T07:00:00Z'), by: { email: 'a@x.com' }, detail: 'enriched=1 phoneRequested=0' },
+    { at: at('2026-12-24T08:00:00Z'), by: { email: 'b@x.com' }, detail: 'enriched=5 phoneRequested=1' },
+    { at: at('2026-12-22T08:00:00Z'), by: { email: 'a@x.com' }, detail: 'enriched=2 phoneRequested=4' },
+  ]
+
+  it('sums per user within a day and counts calls', () => {
+    const rows = bucketRows(bucketUsage(entries, 'day', parse))
+    const dec24 = rows.find((r) => r.key === '2026-12-24')
+    const a = dec24.users.find((u) => u.email === 'a@x.com')
+    expect(a).toEqual({ email: 'a@x.com', emails: 4, phones: 2, calls: 2 })
+  })
+
+  it('totals the bucket across users', () => {
+    const rows = bucketRows(bucketUsage(entries, 'day', parse))
+    const dec24 = rows.find((r) => r.key === '2026-12-24')
+    expect(dec24.total).toEqual({ emails: 9, phones: 3, calls: 3 })
+  })
+
+  it('rolls the same entries into one week', () => {
+    const rows = bucketRows(bucketUsage(entries, 'week', parse))
+    expect(rows).toHaveLength(1)
+    expect(rows[0].key).toBe('2026-12-21')
+    expect(rows[0].total).toEqual({ emails: 11, phones: 7, calls: 4 })
+  })
+
+  it('rolls them into one month', () => {
+    const rows = bucketRows(bucketUsage(entries, 'month', parse))
+    expect(rows).toHaveLength(1)
+    expect(rows[0].key).toBe('2026-12')
+    expect(rows[0].total.emails).toBe(11)
+  })
+
+  it('orders buckets newest first', () => {
+    const rows = bucketRows(bucketUsage(entries, 'day', parse))
+    expect(rows.map((r) => r.key)).toEqual(['2026-12-24', '2026-12-22'])
+  })
+
+  it('ignores entries with no timestamp or no counts', () => {
+    const rows = bucketRows(bucketUsage([
+      { by: { email: 'a@x.com' }, detail: 'enriched=9' },
+      { at: at('2026-12-24T06:00:00Z'), by: { email: 'a@x.com' }, detail: 'enriched=0 phoneRequested=0' },
+    ], 'day', parse))
+    expect(rows).toHaveLength(0)
+  })
+
+  it('falls back to uid, then "(unknown)", when there is no email', () => {
+    const rows = bucketRows(bucketUsage([
+      { at: at('2026-12-24T06:00:00Z'), by: { uid: 'u1' }, detail: 'enriched=1' },
+      { at: at('2026-12-24T06:00:00Z'), by: {}, detail: 'enriched=1' },
+    ], 'day', parse))
+    const emails = rows[0].users.map((u) => u.email)
+    expect(emails).toContain('u1')
+    expect(emails).toContain('(unknown)')
+  })
+
+  it('sorts heaviest user first, breaking ties on phone reveals', () => {
+    // On the 24th both total 6 (a: 4 email + 2 phone, b: 5 email + 1 phone).
+    // Phones cost ~8x an email, so the tie breaks toward the heavier spender.
+    const rows = bucketRows(bucketUsage(entries, 'day', parse))
+    const users = rows.find((r) => r.key === '2026-12-24').users
+    expect(users[0].email).toBe('a@x.com')
+    expect(users[0].phones).toBeGreaterThan(users[1].phones)
+  })
+})

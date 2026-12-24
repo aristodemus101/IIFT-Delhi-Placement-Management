@@ -654,3 +654,94 @@ export function paramsToFilters(search) {
   const pageSize = sizes.includes(n) ? n : 50
   return { filters, sort, page, pageSize }
 }
+
+// ── Usage bucketing (Apollo Usage analytics) ─────────────────────────────────
+// Pure date bucketing, kept here beside the other pure helpers so the
+// analytics tab stays declarative and this logic is unit-testable.
+//
+// All bucketing is in Asia/Kolkata, matching the server-side day key the
+// Apollo daily budget resets on — a "day" must mean the same thing in the
+// chart as it does in the limit.
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
+
+/** YYYY-MM-DD in IST for a millisecond timestamp. */
+export function istDayKey(ms) {
+  return new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+/**
+ * The Monday of the IST week containing `ms`, as YYYY-MM-DD.
+ * Weeks start Monday: a placement week runs Mon-Sun, and a Sunday-start week
+ * would split every working week across two buckets.
+ */
+export function istWeekKey(ms) {
+  const d = new Date(ms + IST_OFFSET_MS)
+  const dow = (d.getUTCDay() + 6) % 7   // 0 = Monday
+  d.setUTCDate(d.getUTCDate() - dow)
+  return d.toISOString().slice(0, 10)
+}
+
+/** YYYY-MM in IST. */
+export function istMonthKey(ms) {
+  return new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 7)
+}
+
+export const BUCKETERS = { day: istDayKey, week: istWeekKey, month: istMonthKey }
+
+/** How a bucket key reads in the UI. */
+export function formatBucket(key, grain) {
+  if (!key) return ''
+  if (grain === 'month') {
+    const [y, m] = key.split('-').map(Number)
+    return new Date(Date.UTC(y, m - 1, 1))
+      .toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+  }
+  const [y, m, d] = key.split('-').map(Number)
+  const label = new Date(Date.UTC(y, m - 1, d))
+    .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  return grain === 'week' ? `w/c ${label}` : label
+}
+
+/**
+ * Group enrichment entries into { bucket -> { email -> {email, phone, calls} } }.
+ *
+ * `entries` are audit rows: { at (Timestamp), by: { email }, detail }.
+ * `parse` pulls the counts out of the detail string.
+ */
+export function bucketUsage(entries, grain, parse) {
+  const keyOf = BUCKETERS[grain] || istDayKey
+  const buckets = new Map()
+  for (const e of entries || []) {
+    const ms = e.at?.toMillis?.() || 0
+    if (!ms) continue
+    const { enriched, phoneRequested } = parse(e.detail)
+    if (!enriched && !phoneRequested) continue
+    const bk = keyOf(ms)
+    const who = e.by?.email || e.by?.uid || '(unknown)'
+    if (!buckets.has(bk)) buckets.set(bk, new Map())
+    const row = buckets.get(bk)
+    const cur = row.get(who) || { emails: 0, phones: 0, calls: 0 }
+    cur.emails += enriched
+    cur.phones += phoneRequested
+    cur.calls += 1
+    row.set(who, cur)
+  }
+  return buckets
+}
+
+/** Buckets newest first, each with its per-user rows and a bucket total. */
+export function bucketRows(buckets) {
+  return [...buckets.entries()]
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .map(([key, row]) => {
+      const users = [...row.entries()]
+        .map(([email, v]) => ({ email, ...v }))
+        .sort((a, b) => (b.emails + b.phones) - (a.emails + a.phones) || b.phones - a.phones)
+      const total = users.reduce(
+        (acc, u) => ({ emails: acc.emails + u.emails, phones: acc.phones + u.phones, calls: acc.calls + u.calls }),
+        { emails: 0, phones: 0, calls: 0 },
+      )
+      return { key, users, total }
+    })
+}
