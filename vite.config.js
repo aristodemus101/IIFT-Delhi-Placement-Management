@@ -21,7 +21,34 @@ export default defineConfig(() => {
           // navigateFallback to intercept lazy chunk fetches and return
           // index.html (text/html) instead of the JS file.
           globPatterns: ['**/*.{html,css,js,ico,svg,woff2}'],
+          // THE STALE-PAGE FIX.
+          //
+          // navigateFallback precaches index.html and serves it cache-first for
+          // every navigation, so the `no-cache` header Hosting sets on
+          // /index.html never applies: the SW answers before the network is
+          // consulted. A user returning after weeks was therefore served the
+          // shell from their last visit, which references asset hashes from
+          // that deploy — hence "very stale versions" and repeated refreshes.
+          //
+          // Handling navigations NetworkFirst instead means a returning user
+          // gets the current index.html whenever they are online, and falls
+          // back to the precached copy only when the network fails (so offline
+          // still works). 3s keeps a slow network from feeling broken.
           runtimeCaching: [
+            {
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'html-shell',
+                networkTimeoutSeconds: 3,
+                cacheableResponse: { statuses: [0, 200] },
+                // Deep links are client-side routes: offline, /roster has no
+                // cache entry of its own, so fall back to the precached shell
+                // and let the router resolve the path. Without this, a hard
+                // refresh on any route but / fails when offline.
+                precacheFallback: { fallbackURL: 'index.html' },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -40,8 +67,31 @@ export default defineConfig(() => {
               },
             },
           ],
-          navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/__/, /\/[^/?]+\.[^/]+$/],
+          // Explicitly disabled — omitting it is not enough, because
+          // vite-plugin-pwa injects `navigateFallback: 'index.html'` by
+          // default. `null` is what actually suppresses the NavigationRoute.
+          navigateFallback: null,
+          // Why it is disabled:
+          //
+          // It registers a NavigationRoute that serves the PRECACHED
+          // index.html cache-first, and Workbox matches routes in
+          // registration order — so it would always beat the NetworkFirst
+          // navigation route below and the stale-shell bug would persist.
+          // The NetworkFirst route handles navigations instead, and its
+          // cache entry is the offline fallback that navigateFallback used
+          // to provide.
+          // Take control of already-open, uncontrolled tabs on activate.
+          //
+          // We do NOT set skipWaiting: every page in this app is lazy-loaded
+          // (see App.jsx), so activating a new SW under an already-rendered
+          // page lets it request a chunk hash that no longer exists — a white
+          // screen mid-session. The new SW therefore still WAITS until the
+          // user accepts the prompt; clientsClaim only decides who serves a
+          // tab that has no controller yet, which is the returning-visitor
+          // case and is safe because that tab is about to load fresh anyway.
+          clientsClaim: true,
+          // Drop precaches from older deploys instead of accumulating them.
+          cleanupOutdatedCaches: true,
         },
         manifest: {
           name: 'PlacementOS — IIFT Delhi',
