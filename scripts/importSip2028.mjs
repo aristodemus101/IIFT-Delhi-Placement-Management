@@ -62,20 +62,55 @@ const SHEET_COHORT = { IB: '28-Delhi-IB', BA: '28-Delhi-BA' }
 // ── helpers (mirror src/lib/PendingChangesContext.jsx parseSipColumns) ──────
 const clean = v => (v === undefined || v === null) ? '' : String(v).trim()
 
+const MONTH_NAMES = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+}
+
+// A DOP is a calendar date, not an instant, so it must never go through a
+// timezone. `new Date("27 July 2026")` yields UTC midnight; reading that back
+// with getDate() in IST gives the 27th, but with toISOString() gives the 26th.
+// That one-day split is exactly how the existing 2028 records were written a
+// day early. Parse the string directly instead and never construct a Date.
 function excelDateToIsoDate(v) {
-  // cellDates:true gives JS Date; otherwise serial number. Handle both + strings.
-  let d
-  if (v instanceof Date) d = v
-  else if (typeof v === 'number') d = new Date(Math.round((v - 25569) * 86400 * 1000))
-  else {
-    const s = clean(v)
-    if (!s) return ''
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
-    d = new Date(s)
+  if (v instanceof Date) {
+    // Only reachable via xlsx cellDates:true, which builds UTC-midnight dates.
+    const y = v.getUTCFullYear(), m = v.getUTCMonth() + 1, d = v.getUTCDate()
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   }
-  if (!d || isNaN(d.getTime())) return ''
-  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  if (typeof v === 'number') {
+    // Excel serial -> days since epoch, kept in UTC for the same reason.
+    const ms = Math.round((v - 25569) * 86400 * 1000)
+    const d = new Date(ms)
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+  }
+
+  const s = clean(v)
+  if (!s) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s
+
+  // "25-June-2026" / "25 June 2026" / "25-Jun-26" — the COMBINED sheet's format.
+  const m = /^(\d{1,2})[-/ ]+([A-Za-z]+)[-/ ]+(\d{2,4})$/.exec(s)
+  if (m) {
+    const day = Number(m[1])
+    const mon = MONTH_NAMES[m[2].slice(0, 3).toLowerCase()]
+    let year = Number(m[3])
+    if (year < 100) year += 2000
+    if (mon && day >= 1 && day <= 31) {
+      return `${year}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    }
+  }
+
+  // "25/06/2026" — day-first, matching how the sheet is written.
+  const n = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(s)
+  if (n) {
+    const day = Number(n[1]), mon = Number(n[2]), year = Number(n[3])
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    }
+  }
+
+  return ''
 }
 
 // Build a _placement_summer object from a sheet row keyed by header label.
