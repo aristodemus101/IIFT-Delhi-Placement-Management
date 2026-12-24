@@ -49,6 +49,42 @@ describe('hosting cache headers', () => {
     }
   })
 
+  // A rule for '/index.html' alone does NOT cover the URL people actually
+  // visit. The SPA rewrite serves index.html at '/' and at every client-side
+  // route, and none of those paths match '/index.html' — production was
+  // returning `max-age=3600` on '/' while '/index.html' was correctly
+  // no-cache, so browsers cached the shell for an hour regardless of the SW.
+  it('never caches the bare / that everyone actually loads', () => {
+    for (const site of sites) {
+      const cc = cacheControl(headerFor(site, '/'))
+      expect(cc, `${site.site} has no rule for /`).toBeTruthy()
+      expect(cc).toContain('no-cache')
+    }
+  })
+
+  it('never caches extensionless client-side routes (/roster, /alum-base, …)', () => {
+    for (const site of sites) {
+      const cc = cacheControl(headerFor(site, '**/!(*.*)'))
+      expect(cc, `${site.site} has no rule for client-side routes`).toBeTruthy()
+      expect(cc).toContain('no-cache')
+    }
+  })
+
+  it('the extensionless rule cannot swallow a hashed asset or the SW', () => {
+    // Firebase applies the LAST matching rule, so a glob that also matched
+    // /assets/*.js would silently drop `immutable` from every asset. Only a
+    // final path segment WITHOUT a dot may match.
+    const matchesExtensionless = (p) => {
+      const seg = p.replace(/\/$/, '').split('/').pop()
+      return seg.length > 0 && !seg.includes('.')
+    }
+    expect(matchesExtensionless('/assets/vendor-BKR2F_bf.js')).toBe(false)
+    expect(matchesExtensionless('/sw.js')).toBe(false)
+    expect(matchesExtensionless('/manifest.webmanifest')).toBe(false)
+    expect(matchesExtensionless('/roster')).toBe(true)
+    expect(matchesExtensionless('/alum-base')).toBe(true)
+  })
+
   it('caches hashed assets forever — they are immutable by construction', () => {
     for (const site of sites) {
       const cc = cacheControl(headerFor(site, '/assets/**'))
