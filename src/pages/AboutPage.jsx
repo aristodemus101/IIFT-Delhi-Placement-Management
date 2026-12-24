@@ -1,6 +1,7 @@
 import React from 'react'
 import { PageHeader, Badge, Btn } from '../components/UI'
 import { ExternalLink, Tag, Calendar, GraduationCap } from 'lucide-react'
+import ReleaseHistory from './about/ReleaseHistory'
 
 const VERSION     = import.meta.env.VITE_APP_VERSION   || 'dev'
 const BUILD_DATE  = import.meta.env.VITE_APP_BUILD_DATE || null
@@ -12,7 +13,10 @@ export default function AboutPage() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <PageHeader title="About" />
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 600 }}>
+      {/* 760px, not 600: the release notes are prose and the release rows carry
+          a version, title, two badges and a date on one line. At 600 the titles
+          were truncating with plenty of window left. */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 760 }}>
 
         {/* App identity */}
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -61,6 +65,11 @@ export default function AboutPage() {
             </a>
           )}
         </div>
+
+        {/* Release history. Below the current-version card, because "what am I
+            running" is the more common question and should not require
+            scrolling past ten releases to answer. */}
+        <ReleaseHistory currentVersion={VERSION} />
 
         {/* Credits */}
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '20px 28px', display: 'flex', flexDirection: 'column', gap: 8 }}>

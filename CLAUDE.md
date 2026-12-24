@@ -156,6 +156,33 @@ EOF
 )"
 ```
 
+### Release notes shown in the app
+
+The About page has a **What's changed** panel listing notable releases. It reads
+`src/lib/releases.js`, which is **hand-written** — the pipeline's auto-generated
+GitHub notes are raw commit subjects, written for whoever wrote the commit, not
+for the committee members reading this panel.
+
+After a release worth recording, prepend an entry:
+
+```js
+{
+  version: 'v1.1.12',
+  date: '2026-12-26',           // ISO; newest entry first
+  kind: 'feature',              // feature | fix | security | performance
+  title: 'Short scannable summary',
+  notes: ['Plain-language sentence saying what changed for the user.'],
+}
+```
+
+Rules the tests enforce (`src/__tests__/releases.test.js`): newest first, no
+duplicate versions, a known `kind`, notes that are full sentences ending in a
+full stop, and **no commit prefixes or file names** in the text.
+
+Not every release belongs here — there are 100+ tags, mostly same-day deploy
+bumps. Skip anything with no user-visible change. An entry appears in the app
+only after the next deploy.
+
 ### Versioning convention
 The pipeline auto-increments the PATCH of the highest tag. **Current series: `v1.1.N`** (latest `v1.1.9`). Semantic versioning intent:
 - `v1.1.N` — production-stable, incremental improvements
