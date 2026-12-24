@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useRoles } from '../lib/useRoles'
 import { useAuth } from '../lib/AuthContext'
@@ -15,6 +15,7 @@ import { CONFIGURABLE_FIELDS, CONFIGURABLE_PAGES, CONFIGURABLE_ACTIONS, CONFIGUR
 // the config grid, which still works on the four original roles.
 import { ALL_ROLES as ROLES, ROLE_LABELS, PC_OFFICER_ROLES } from '../lib/iam'
 import { usePcGroups } from '../lib/usePcGroups'
+import { mergeInvitedMembers, shallowEqual, isInvitedRow } from '../lib/teamRoster'
 import TeamAccessSection from './admin/TeamAccessSection'
 import PageAccessSection from './admin/PageAccessSection'
 import FieldVisibilitySection from './admin/FieldVisibilitySection'
@@ -26,7 +27,7 @@ import {
   UserPlus, UserMinus, Mail, Lock, EyeOff
 } from 'lucide-react'
 import {
-  collection, doc, setDoc, updateDoc, getDoc, getDocs, query, where,
+  collection, doc, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, where,
   serverTimestamp, writeBatch as writeBatchFn, deleteDoc, arrayUnion,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
@@ -84,6 +85,16 @@ export default function AdminPage() {
   const [authUsersMsg, setAuthUsersMsg] = useState('')
   const [savedRoles, setSavedRoles] = useState({})        // email → committed role (from Firestore)
   const [draftRoles, setDraftRoles] = useState({})        // email → unsaved local draft
+  // Mirrors savedRoles so the live listener can compare against the committed
+  // values without re-subscribing every time they change.
+  const savedRolesRef = useRef({})
+  useEffect(() => { savedRolesRef.current = savedRoles }, [savedRoles])
+
+  // See mergeInvitedMembers in src/lib/teamRoster.js for why this merge exists.
+  const membersWithInvited = useMemo(
+    () => mergeInvitedMembers(roles, authUserEmails, savedRoles),
+    [roles, authUserEmails, savedRoles],
+  )
   const [roleSavingFor, setRoleSavingFor] = useState(null) // email currently being saved
   const [roleSavedFor, setRoleSavedFor] = useState(null)  // email that just showed success
 
@@ -116,22 +127,44 @@ export default function AdminPage() {
     }
   }, [actionConfig])
 
-  // Load authorized users on mount (master admin only)
+  // Authorized users — LIVE, not a one-shot read.
+  //
+  // This is the "Invited" list: people added to the allowlist who have never
+  // signed in, so they have no uid and therefore no roles/{uid} doc. Adding
+  // someone who has never signed in returns status:'invited' and writes ONLY
+  // config/authorizedUsers, so the roles listener has nothing to deliver — with
+  // a getDoc here they stayed invisible until a manual page refresh.
+  //
+  // onSnapshot matches how roles (useRoles) and pcGroups (usePcGroups) already
+  // load, so all three sections of this page now update from the same push.
   useEffect(() => {
     if (!isMasterAdmin) return
     setAuthUsersLoading(true)
-    getDoc(doc(db, 'config', 'authorizedUsers')).then(snap => {
-      if (snap.exists()) {
-        const data = snap.data()
-        const emails = data?.emails || []
-        const raw = data?.roleMap || {}
-        const rolesByEmail = Object.fromEntries(emails.map(e => [e, raw[e.replace(/\./g, '_')] || 'committee']))
-        setAuthUserEmails(emails)
-        setSavedRoles(rolesByEmail)
-        setDraftRoles(rolesByEmail)
-      }
-      setAuthUsersLoading(false)
-    }).catch(() => setAuthUsersLoading(false))
+    const unsub = onSnapshot(
+      doc(db, 'config', 'authorizedUsers'),
+      snap => {
+        if (snap.exists()) {
+          const data = snap.data()
+          const emails = data?.emails || []
+          const raw = data?.roleMap || {}
+          const rolesByEmail = Object.fromEntries(
+            emails.map(e => [e, raw[e.replace(/\./g, '_')] || 'committee']),
+          )
+          setAuthUserEmails(emails)
+          setSavedRoles(rolesByEmail)
+          // Only adopt server values as the draft when the user has no unsaved
+          // edits, so a push does not discard what they are part-way through.
+          setDraftRoles(prev => (
+            Object.keys(prev).length === 0 || shallowEqual(prev, savedRolesRef.current)
+              ? rolesByEmail
+              : prev
+          ))
+        }
+        setAuthUsersLoading(false)
+      },
+      () => setAuthUsersLoading(false),
+    )
+    return unsub
   }, [isMasterAdmin])
 
   const saveAccessPerms = async () => {
@@ -242,7 +275,10 @@ export default function AdminPage() {
         const newEmails = (data.emails || []).filter(e => e !== email)
         const newRoleMap = { ...(data.roleMap || {}) }
         delete newRoleMap[email.replace(/\./g, '_')]
-        await setDoc(ref, { emails: newEmails, roleMap: newRoleMap }, { merge: false })
+        // merge:true — this doc is the allowlist, but a future key added
+        // alongside emails/roleMap must not be destroyed by a removal. The
+        // roleMap key is deleted explicitly above, so merge cannot resurrect it.
+        await setDoc(ref, { emails: newEmails, roleMap: newRoleMap }, { merge: true })
       }
       setAuthUserEmails(prev => prev.filter(e => e !== email))
       setAuthUsersMsg(`${email} removed.`)
@@ -376,15 +412,23 @@ export default function AdminPage() {
       <div style={{ padding: '20px 24px', overflow: 'auto', flex: 1, minHeight: 0 }}>
         <TeamAccessSection
           groups={pcGroups}
-          members={roles}
+          members={membersWithInvited}
           isMasterAdmin={isMasterAdmin}
           currentUid={user?.uid}
           busy={!!masterAdminBusy}
-          onSetRole={async (m, role) => { await setRole(m.uid, role) }}
+          // An invited row has no roles/{uid} doc yet, so it must go through
+          // upsertMember (which keys by EMAIL and rewrites the allowlist's
+          // roleMap). setRole/removeMember both address roles/{uid} directly
+          // and would fail on the synthetic `invited:<email>` id.
+          onSetRole={async (m, role) => {
+            if (isInvitedRow(m)) await upsertMember({ ...m, uid: undefined, role })
+            else await setRole(m.uid, role)
+          }}
           onAddMember={async (payload) => { await upsertMember(payload) }}
           onRemoveMember={async (m) => {
             if (!window.confirm(`Remove ${m.email} from the team?`)) return
-            await removeMember(m)
+            if (isInvitedRow(m)) await removeAuthorizedUser(m.email)
+            else await removeMember(m)
           }}
           onCreateGroup={async ({ startYear, endYear, label }) => {
             // createGroup takes POSITIONAL args; passing the object sent the
