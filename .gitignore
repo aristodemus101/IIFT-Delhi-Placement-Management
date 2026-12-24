@@ -23,3 +23,5 @@ Placement_Status*.xlsx
 # SIP import payload exported from the COMBINED Google Sheet (contains student
 # names, emails and stipends — never commit).
 sip-combined-*.json
+# Pre-import snapshot of 2028 placement records (rollback data, contains PII).
+sip-2028-backup.json
