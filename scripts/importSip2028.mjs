@@ -183,7 +183,18 @@ function readCombined(values) {
 }
 
 // From a live student doc, pull official email + roll defensively.
-const EMAIL_FIELDS = ['official_email', 'Official Email ID (d27/ba27)', 'Official Institute Email ID', 'Official Mail ID']
+// Known spellings of the official-email column across cohorts. The parenthesised
+// variant is cohort-stamped ("(d27/ba27)"), so a new batch brings a new label —
+// hence the regex fallback in docEmail() rather than relying on this list alone.
+const EMAIL_FIELDS = [
+  'official_email',
+  'Official Email ID (d28/ba28)',
+  'Official Email ID (d27/ba27)',
+  'Official Institute Email ID',
+  'Official Mail ID',
+  'Official Email ID',
+  'Official Email',
+]
 const ROLL_FIELDS = ['roll', 'Roll No.', 'Roll No', 'Roll']
 function docEmail(d) {
   for (const f of EMAIL_FIELDS) { const v = clean(d[f]).toLowerCase(); if (v.includes('@')) return v }
@@ -273,6 +284,19 @@ async function main() {
       if (rl) byRoll.set(`${rl}`, doc)
     })
     console.log(`   live students in cohort: ${snap.size}  (indexed ${byEmail.size} by email, ${byRoll.size} by roll)`)
+
+    // Distinguish the two very different reasons nothing matches. Reporting
+    // "227 unmatched" for an empty cohort reads like a data problem when it is
+    // actually "these students are not in this project / under this id".
+    if (snap.size === 0) {
+      console.log(`   \u26a0 NO students carry cohort == "${cohort}" in ${PROJECT}.`)
+      console.log(`     Nothing here can match. Either the batch has not been imported into`)
+      console.log(`     this project yet, or it is stored under a different cohort id.`)
+      console.log(`     Run: node --experimental-vm-modules scripts/inspectCohorts.mjs --project ${PROJECT}`)
+    } else if (byEmail.size === 0) {
+      console.log(`   \u26a0 ${snap.size} students found, but NONE expose an official email field.`)
+      console.log(`     Matching is email-first; add the field name to EMAIL_FIELDS in this script.`)
+    }
 
     const toWrite = []       // { doc, row }
     const unmatched = []
