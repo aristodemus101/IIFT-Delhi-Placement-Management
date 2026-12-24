@@ -27,6 +27,10 @@ export default function PlacementTrends() {
   const [cycle, setCycle] = useState('all')       // all | summer | final
   const [granularity, setGranularity] = useState('week') // week | month
   const [cumulative, setCumulative] = useState(true)
+  // Calendar axis vs season-aligned. Cohorts run a year apart, so on a calendar
+  // axis they never share an x value and cannot be compared; aligned re-bases
+  // each to its own first placement. Default ON for exactly that reason.
+  const [aligned, setAligned] = useState(true)
 
   const toggleCohort = (id) => {
     setSelectedCohorts(prev => prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id])
@@ -37,8 +41,8 @@ export default function PlacementTrends() {
   const events = useMemo(() => extractPlacementEvents(students, { cycle }), [students, cycle])
 
   const timeline = useMemo(
-    () => buildTimeline(events, { granularity, cohorts: activeCohorts }),
-    [events, granularity, activeCohorts]
+    () => buildTimeline(events, { granularity, cohorts: activeCohorts, aligned }),
+    [events, granularity, activeCohorts, aligned]
   )
   const { buckets, series } = timeline
 
@@ -138,12 +142,30 @@ export default function PlacementTrends() {
             ))}
           </div>
         </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={labelStyle}>Timeline</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {[
+              [true,  'Season-aligned', 'Every batch starts at week 1 of its own season, so batches a year apart can be compared directly.'],
+              [false, 'Calendar',       'Absolute calendar weeks. Batches from different years sit side by side and do not overlap.'],
+            ].map(([val, label, tip]) => (
+              <button
+                key={label}
+                onClick={() => setAligned(val)}
+                title={tip}
+                style={{ ...pillStyle, ...(aligned === val ? pillActive : {}) }}
+              >{label}</button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <div style={{ padding: '8px 24px', display: 'flex', gap: 8, borderBottom: '1px solid var(--border)', background: 'var(--surface2)', flexWrap: 'wrap' }}>
         <Badge color="green">{tally.totalEvents} placements</Badge>
         <Badge color="blue">{activeCohorts.length} batches shown</Badge>
         <Badge color="gray">{buckets.length} {granularity === 'week' ? 'weeks' : 'months'} of data</Badge>
+        {aligned ? <Badge color="blue">aligned to each batch&rsquo;s season start</Badge> : null}
       </div>
 
       {events.length === 0 ? (
@@ -152,8 +174,8 @@ export default function PlacementTrends() {
         </div>
       ) : (
         <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 28 }}>
-          <TrendChart buckets={buckets} series={displaySeries} granularity={granularity} allCohorts={allCohortIds} cumulative={cumulative} />
-          <Heatmap buckets={buckets} matrix={matrix} max={heatMax} granularity={granularity} />
+          <TrendChart buckets={buckets} series={displaySeries} granularity={granularity} allCohorts={allCohortIds} cumulative={cumulative} aligned={aligned} />
+          <Heatmap buckets={buckets} matrix={matrix} max={heatMax} granularity={granularity} aligned={aligned} />
           <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
             <TallyPanel tally={tally} cohortSizes={cohortSizes} distinctPlaced={distinctPlaced} activeCohorts={activeCohorts} allCohorts={allCohortIds} />
             <ProjectionPanel projections={projections} granularity={granularity} allCohorts={allCohortIds} />
@@ -166,7 +188,7 @@ export default function PlacementTrends() {
 
 // ── Trend line chart (inline SVG) ──────────────────────────────────────────────
 
-function TrendChart({ buckets, series, granularity, allCohorts, cumulative }) {
+function TrendChart({ buckets, series, granularity, allCohorts, cumulative, aligned = false }) {
   const width = 900, height = 260, padL = 44, padR = 16, padT = 16, padB = 36
   const innerW = width - padL - padR
   const innerH = height - padT - padB
@@ -202,7 +224,7 @@ function TrendChart({ buckets, series, granularity, allCohorts, cumulative }) {
           {buckets.map((b, i) => (
             i % labelStride === 0 && (
               <text key={b} x={xFor(i)} y={height - 10} textAnchor="middle" fontSize="9" fill="var(--text-3)">
-                {bucketLabel(b, granularity)}
+                {bucketLabel(b, granularity, aligned)}
               </text>
             )
           ))}
@@ -215,7 +237,7 @@ function TrendChart({ buckets, series, granularity, allCohorts, cumulative }) {
                 <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
                 {series[cohort].map((v, i) => (
                   <circle key={i} cx={xFor(i)} cy={yFor(v)} r="2.5" fill={color}>
-                    <title>{`${cohortLabel(cohort)} — ${bucketLabel(buckets[i], granularity)}: ${v}`}</title>
+                    <title>{`${cohortLabel(cohort)} — ${bucketLabel(buckets[i], granularity, aligned)}: ${v}`}</title>
                   </circle>
                 ))}
               </g>
@@ -238,7 +260,7 @@ function TrendChart({ buckets, series, granularity, allCohorts, cumulative }) {
 
 // ── Heatmap: cohort × bucket grid ──────────────────────────────────────────────
 
-function Heatmap({ buckets, matrix, max, granularity }) {
+function Heatmap({ buckets, matrix, max, granularity, aligned = false }) {
   if (!matrix.length) return null
   const labelStride = Math.max(1, Math.ceil(buckets.length / 20))
 
@@ -252,7 +274,7 @@ function Heatmap({ buckets, matrix, max, granularity }) {
               <th style={{ position: 'sticky', left: 0, background: 'var(--surface)', padding: '4px 10px', textAlign: 'left', minWidth: 130, zIndex: 1 }} />
               {buckets.map((b, i) => (
                 <th key={b} style={{ padding: '2px 1px', fontSize: 9, color: 'var(--text-3)', fontWeight: 500, writingMode: 'vertical-rl', textOrientation: 'mixed', minWidth: 18 }}>
-                  {i % labelStride === 0 ? bucketLabel(b, granularity) : ''}
+                  {i % labelStride === 0 ? bucketLabel(b, granularity, aligned) : ''}
                 </th>
               ))}
             </tr>
@@ -266,7 +288,7 @@ function Heatmap({ buckets, matrix, max, granularity }) {
                 {values.map((v, i) => {
                   const intensity = v / max
                   return (
-                    <td key={i} title={`${cohortLabel(cohort)} · ${bucketLabel(buckets[i], granularity)}: ${v}`} style={{
+                    <td key={i} title={`${cohortLabel(cohort)} · ${bucketLabel(buckets[i], granularity, aligned)}: ${v}`} style={{
                       width: 18, height: 18,
                       background: v === 0 ? 'var(--surface2)' : `color-mix(in srgb, var(--accent) ${Math.round(intensity * 90) + 10}%, var(--surface2))`,
                       border: '1px solid var(--surface)',

@@ -43,9 +43,17 @@ export function bucketKey(dateStr, granularity) {
   return granularity === 'month' ? monthKey(dateStr) : isoWeekKey(dateStr)
 }
 
-// Human label for a bucket key
-export function bucketLabel(key, granularity) {
-  if (!key) return ''
+// Human label for a bucket key.
+//
+// In ALIGNED mode a bucket is an offset from each cohort's own season start
+// ('+0', '+1', …), not a calendar key — see buildTimeline below.
+export function bucketLabel(key, granularity, aligned = false) {
+  if (key === null || key === undefined || key === '') return ''
+  if (aligned) {
+    const n = Number(key)
+    if (!Number.isFinite(n)) return ''
+    return granularity === 'month' ? `M${n + 1}` : `W${n + 1}`
+  }
   if (granularity === 'month') {
     const [y, m] = key.split('-')
     const d = new Date(Number(y), Number(m) - 1, 1)
@@ -54,6 +62,21 @@ export function bucketLabel(key, granularity) {
   // week: 'YYYY-Www' → show as 'Www (yy)'
   const [y, w] = key.split('-W')
   return `W${w} '${y.slice(-2)}`
+}
+
+// Days between two 'YYYY-MM-DD' strings, computed in UTC so a DST boundary or
+// the machine's timezone can never shift the result by a day.
+function daysBetween(a, b) {
+  const [ay, am, ad] = a.split('-').map(Number)
+  const [by, bm, bd] = b.split('-').map(Number)
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000)
+}
+
+// Whole months between two 'YYYY-MM-DD' strings (calendar months, not 30 days).
+function monthsBetween(a, b) {
+  const [ay, am] = a.split('-').map(Number)
+  const [by, bm] = b.split('-').map(Number)
+  return (by - ay) * 12 + (bm - am)
 }
 
 // ── Extract placement events from students ────────────────────────────────────
@@ -91,9 +114,11 @@ export function extractPlacementEvents(students, { cycle = 'all' } = {}) {
 // ── Timeline series: one point per bucket per cohort ──────────────────────────
 
 // Returns: { buckets: string[] (sorted keys), series: { [cohort]: number[] } (aligned to buckets) }
-export function buildTimeline(events, { granularity = 'week', cohorts = null } = {}) {
+export function buildTimeline(events, { granularity = 'week', cohorts = null, aligned = false } = {}) {
   const cohortSet = cohorts && cohorts.length ? new Set(cohorts) : null
   const filtered = cohortSet ? events.filter(e => cohortSet.has(e.cohort)) : events
+
+  if (aligned) return buildAlignedTimeline(filtered, granularity)
 
   const bucketSet = new Set()
   const byCohortBucket = {} // cohort -> bucket -> count
@@ -107,6 +132,66 @@ export function buildTimeline(events, { granularity = 'week', cohorts = null } =
   }
 
   const buckets = [...bucketSet].sort()
+  const series = {}
+  for (const cohort of Object.keys(byCohortBucket)) {
+    series[cohort] = buckets.map(b => byCohortBucket[cohort][b] || 0)
+  }
+
+  return { buckets, series }
+}
+
+/**
+ * Season-relative timeline: every cohort starts at bucket 0.
+ *
+ * Calendar buckets cannot answer "are we ahead of last year?", because two
+ * cohorts never occupy the same weeks — batch 27's summer ran Jul 2025 → Feb
+ * 2026 and batch 28's runs Jun 2026 → Dec 2026, so on an absolute axis the
+ * lines sit side by side with nothing to compare.
+ *
+ * Here each cohort is re-based to the week (or month) of ITS OWN first
+ * placement, so bucket 3 means "three weeks into the season" for every cohort
+ * and the curves overlay.
+ *
+ * Weeks are measured from each cohort's first placement WEEK (its Monday), not
+ * the raw date, so a season that opens on a Thursday does not make every later
+ * placement land a few days early relative to one that opened on a Monday.
+ *
+ * Buckets are NUMBERS here, not 'YYYY-Www' strings. bucketLabel(key, g, true)
+ * renders them as 'W1', 'W2', …
+ */
+function buildAlignedTimeline(events, granularity) {
+  const byCohort = {}
+  for (const e of events) {
+    if (!e.date) continue
+    if (!byCohort[e.cohort]) byCohort[e.cohort] = []
+    byCohort[e.cohort].push(e)
+  }
+
+  const byCohortBucket = {}
+  let maxOffset = -1
+
+  for (const [cohort, list] of Object.entries(byCohort)) {
+    // The cohort's own season start: the first placement, snapped to the start
+    // of its week/month so offsets are whole buckets.
+    const earliest = list.reduce((min, e) => (e.date < min ? e.date : min), list[0].date)
+    const origin = granularity === 'month'
+      ? `${earliest.slice(0, 7)}-01`
+      : weekStartDate(earliest)
+    if (!origin) continue
+
+    byCohortBucket[cohort] = {}
+    for (const e of list) {
+      const offset = granularity === 'month'
+        ? monthsBetween(origin, e.date)
+        : Math.floor(daysBetween(origin, weekStartDate(e.date)) / 7)
+      if (!Number.isFinite(offset) || offset < 0) continue
+      byCohortBucket[cohort][offset] = (byCohortBucket[cohort][offset] || 0) + 1
+      if (offset > maxOffset) maxOffset = offset
+    }
+  }
+
+  // A dense 0..max axis: a week with no placements is a real zero, not a gap.
+  const buckets = maxOffset < 0 ? [] : Array.from({ length: maxOffset + 1 }, (_, i) => i)
   const series = {}
   for (const cohort of Object.keys(byCohortBucket)) {
     series[cohort] = buckets.map(b => byCohortBucket[cohort][b] || 0)
