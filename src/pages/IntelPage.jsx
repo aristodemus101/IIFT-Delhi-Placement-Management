@@ -13,7 +13,7 @@ import { useCompanyLinks } from '../lib/useCompanyLinks'
 import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI'
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
-  AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw,
+  AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw, Users,
 } from 'lucide-react'
 import IntelTable, { groupByCompany, sectorColor } from './intel/IntelTable'
 import CompanyLogo from './intel/CompanyLogo'
@@ -26,6 +26,28 @@ const INTEL_PAGE_SIZES = [25, 50, 100, 200]
 
 function pageItems(items, page, pageSize) {
   return items.slice((page - 1) * pageSize, page * pageSize)
+}
+
+// The shared Spinner carries 48px of padding for full-page use, so it cannot
+// sit inside a 30px control. Same animation at button scale.
+//
+// The keyframes ride along: `spin` is declared only inside Spinner's own
+// <style>, which is not mounted when this renders, so without this the
+// element would sit still.
+function InlineSpinner() {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        style={{
+          width: 12, height: 12, borderRadius: '50%', display: 'inline-block',
+          border: '2px solid var(--border)', borderTopColor: 'var(--accent)',
+          animation: 'spin 0.65s linear infinite', flexShrink: 0,
+        }}
+      />
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+    </>
+  )
 }
 
 function SectorMultiSelect({ options, selected, onToggle, onClear }) {
@@ -108,7 +130,7 @@ function SectorMultiSelect({ options, selected, onToggle, onClear }) {
 }
 
 // Param names in the URL
-const P = { search: 'q', college: 'college', year: 'year', cycle: 'cycle', sector: 'sector', program: 'program', iift: 'iift', view: 'view' }
+const P = { search: 'q', college: 'college', year: 'year', cycle: 'cycle', sector: 'sector', program: 'program', iift: 'iift', view: 'view', links: 'links' }
 
 export default function IntelPage() {
   const { user, role } = useAuth()
@@ -135,6 +157,14 @@ export default function IntelPage() {
   const program    = searchParams.get(P.program) || ''
   const iiftFilter = searchParams.get(P.iift)    || ''
   const viewMode   = searchParams.get(P.view)    || VIEW.TABLE
+  // "Show who we know" — OFF unless the URL says otherwise. This gates a
+  // ~31,000-document load (3.4k contacts + 22k alumni), so the default must
+  // stay off: a TPO who merely opens Intel pays nothing for it.
+  const showLinks  = searchParams.get(P.links) === '1'
+  // Narrows to companies where we have at least one contact or alum. Only
+  // meaningful once the index is loaded, so it implies showLinks.
+  const knownOnly  = searchParams.get(P.links) === 'known'
+  const linksOn    = showLinks || knownOnly
 
   // Search input: local state (instant visual feedback) + URL (debounced, shareable)
   const [search, setSearch] = useState(searchParams.get(P.search) || '')
@@ -173,6 +203,7 @@ export default function IntelPage() {
   const setProgram    = v => setParam(P.program, v)
   const setIiftFilter = v => setParam(P.iift, v)
   const setViewMode   = v => setParam(P.view, v === VIEW.TABLE ? '' : v)
+  const setLinksMode  = v => setParam(P.links, v)
 
   // UI state — ephemeral, not in URL (drawer/modal/context-menu don't belong in URL)
   const [selectedRecord, setSelectedRecord] = useState(null)
@@ -213,17 +244,50 @@ export default function IntelPage() {
   // Declared AFTER `filtered` on purpose: it reads filtered.length, and a
   // const is not hoisted, so referencing it earlier is a TDZ throw.
   const rescueEnabled = debouncedSearch.trim().length >= 3 && filtered.length === 0
-  const { index: rescueIndex, loading: rescueLoading } = useCompanyLinks({
-    enabled: rescueEnabled,
+
+  // ONE index serves two callers: the empty-result rescue above, and the
+  // "Show who we know" annotations below. Same data, same build cost — so the
+  // gate is the union, and turning the toggle on while a rescue is already
+  // loaded costs nothing extra.
+  const { index: linkIndex, loading: linkLoading } = useCompanyLinks({
+    enabled: rescueEnabled || linksOn,
     intelRecords: records,
   })
+  const rescueIndex = rescueEnabled ? linkIndex : null
+  const rescueLoading = rescueEnabled && linkLoading
   const rescue = useMemo(
     () => (rescueIndex ? lookupCompany(rescueIndex, debouncedSearch.trim()) : null),
     [rescueIndex, debouncedSearch],
   )
 
-  const companies = useMemo(() => aggregateByCompany(filtered), [filtered])
-  const tableGroups = useMemo(() => groupByCompany(filtered), [filtered])
+  // Per-company counts, resolved lazily by the rows that are actually mounted.
+  // Only `pageSize` rows exist at a time and lookupCompany is sub-millisecond,
+  // so this is cheaper than precomputing all 1,100 companies up front.
+  const linkCounts = useMemo(() => {
+    if (!linksOn || !linkIndex) return null
+    return name => {
+      const { counts } = lookupCompany(linkIndex, name)
+      return { contacts: counts.contacts, alumni: counts.alumni }
+    }
+  }, [linksOn, linkIndex])
+
+  // "We know someone here" narrows the COMPANY lists, not the record list —
+  // the question is about companies, and a company qualifies if we hold any
+  // contact or alum for it. Applied after grouping so a company is judged once.
+  const knowsSomeone = useCallback(name => {
+    if (!linkCounts) return true
+    const { contacts, alumni } = linkCounts(name)
+    return contacts > 0 || alumni > 0
+  }, [linkCounts])
+
+  const companies = useMemo(() => {
+    const all = aggregateByCompany(filtered)
+    return knownOnly ? all.filter(c => knowsSomeone(c.recruiterName)) : all
+  }, [filtered, knownOnly, knowsSomeone])
+  const tableGroups = useMemo(() => {
+    const all = groupByCompany(filtered)
+    return knownOnly ? all.filter(g => knowsSomeone(g.recruiterName)) : all
+  }, [filtered, knownOnly, knowsSomeone])
   const totalAtIift = useMemo(() => companies.filter(c => c._iiftStatus === 'at_iift').length, [companies])
   const totalGap = companies.length - totalAtIift
   const totalItems = viewMode === VIEW.TABLE ? tableGroups.length : companies.length
@@ -277,7 +341,7 @@ export default function IntelPage() {
     setSearchParams({}, { replace: true })
   }
 
-  const hasFilters = search || college || year || cycle || sectorRaw || program || iiftFilter
+  const hasFilters = search || college || year || cycle || sectorRaw || program || iiftFilter || linksOn
 
   if (error) {
     return (
@@ -391,6 +455,54 @@ export default function IntelPage() {
           {programs.map(p => <option key={p} value={p}>{p}</option>)}
         </Select>
 
+        {/* ── Show who we know ──────────────────────────────────────────────
+            Three states on one control, because they are one decision:
+            off → annotate → only-known. Off is the default and costs nothing.
+            The title says plainly what switching it on downloads. */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          <button
+            type="button"
+            onClick={() => setLinksMode(linksOn ? '' : '1')}
+            aria-pressed={linksOn}
+            title={linksOn
+              ? 'Hide contact and alumni counts'
+              : 'Loads the alumni and outreach contact directories (~31,000 records) to show how many we have at each company'}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              height: 30, padding: '0 10px', fontSize: 13,
+              border: `1px solid ${linksOn ? 'var(--accent)' : 'var(--border)'}`,
+              borderRadius: 8,
+              background: linksOn ? 'var(--accent-bg)' : 'var(--surface2)',
+              color: linksOn ? 'var(--accent-dark)' : 'var(--text)',
+              cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
+            }}
+          >
+            {linkLoading && linksOn ? <InlineSpinner /> : <Users size={13} />}
+            Show who we know
+          </button>
+          {/* Only offered once the counts exist — narrowing by data that has
+              not loaded would silently show an empty page. */}
+          {linksOn && !linkLoading && (
+            <button
+              type="button"
+              onClick={() => setLinksMode(knownOnly ? '1' : 'known')}
+              aria-pressed={knownOnly}
+              title="Show only companies where we have a contact or an alum"
+              style={{
+                display: 'inline-flex', alignItems: 'center',
+                height: 30, padding: '0 10px', fontSize: 13,
+                border: `1px solid ${knownOnly ? 'var(--accent)' : 'var(--border)'}`,
+                borderRadius: 8,
+                background: knownOnly ? 'var(--accent-bg)' : 'var(--surface2)',
+                color: knownOnly ? 'var(--accent-dark)' : 'var(--text-2)',
+                cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
+              }}
+            >
+              We know someone here
+            </button>
+          )}
+        </div>
+
         {hasFilters && (
           <Btn size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Btn>
         )}
@@ -453,6 +565,7 @@ export default function IntelPage() {
             records={visibleItems.flatMap(group => group.records)}
             onRowClick={setSelectedRecord}
             contextMenu={handleContextMenu}
+            linkCounts={linkLoading ? null : linkCounts}
           />
         ) : viewMode === VIEW.CARDS ? (
           <CardsView companies={visibleItems} onCardClick={r => setSelectedRecord(r.appearances[0])} />

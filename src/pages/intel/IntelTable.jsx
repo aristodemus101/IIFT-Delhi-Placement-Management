@@ -69,9 +69,41 @@ export function groupByCompany(records) {
   })
 }
 
+// ── "Who we know" count pill ──────────────────────────────────────────────────
+// COUNTS ONLY. This is on a list every role with Intel access can open, so it
+// deliberately shows how many people we have at a company and nothing about
+// who they are — no name, no email, no phone. Identities live behind the
+// company panel, and alum contact details behind a separate Firestore rule.
+//
+// A zero side is omitted rather than shown as "0 contacts": absence of a
+// contact is not information worth a word. Both zero renders nothing at all.
+function KnownPill({ contacts, alumni }) {
+  if (!contacts && !alumni) return null
+  const parts = []
+  if (contacts) parts.push(`${contacts} contact${contacts === 1 ? '' : 's'}`)
+  if (alumni) parts.push(`${alumni} alum${alumni === 1 ? '' : 'ni'}`)
+
+  return (
+    <span
+      title={`We have ${parts.join(' and ')} at this company`}
+      style={{
+        fontSize: 10.5, fontWeight: 600,
+        color: 'var(--accent-dark)',
+        background: 'var(--accent-bg)',
+        border: '1px solid var(--accent)',
+        borderRadius: 10, padding: '1px 7px',
+        fontVariantNumeric: 'tabular-nums',
+        whiteSpace: 'nowrap', flexShrink: 0,
+      }}
+    >
+      {parts.join(' · ')}
+    </span>
+  )
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function IntelTable({ records, onRowClick, contextMenu }) {
+export default function IntelTable({ records, onRowClick, contextMenu, linkCounts = null }) {
   const groups = useMemo(() => groupByCompany(records), [records])
 
   // Which groups are expanded. Default: expand all when ≤ 10 groups, else collapse
@@ -139,6 +171,10 @@ export default function IntelTable({ records, onRowClick, contextMenu }) {
             const isExpanded = expandedKeys.has(group.key)
             const status = IIFT_STATUS_CONFIG[group._iiftStatus] || IIFT_STATUS_CONFIG.gap
             const accentColor = sectorColor(group.sector)
+            // Resolved per rendered row: only one page of groups is mounted,
+            // and lookupCompany is sub-millisecond, so this is cheaper than
+            // precomputing every company in the collection.
+            const counts = linkCounts ? linkCounts(group.recruiterName) : null
 
             return (
               <React.Fragment key={group.key}>
@@ -202,6 +238,7 @@ export default function IntelTable({ records, onRowClick, contextMenu }) {
                       }}>
                         {group.records.length}
                       </span>
+                      {counts && <KnownPill contacts={counts.contacts} alumni={counts.alumni} />}
                     </div>
                   </td>
                   {/* Sector spans college + year columns */}
