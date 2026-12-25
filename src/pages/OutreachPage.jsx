@@ -8,7 +8,7 @@ import {
 } from '../lib/useOutreach'
 import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users, Star, Bookmark } from 'lucide-react'
 import { exportToExcel } from '../lib/csv'
-import { groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow, tallyPhoneRevealsToday, budgetSeverity } from '../lib/outreachStats'
+import { groupByCompany, contactsToExportRows, pageWindow, tallyPhoneRevealsToday, budgetSeverity } from '../lib/outreachStats'
 import CollapsibleCard from '../components/CollapsibleCard'
 import { useRoles } from '../lib/useRoles'
 
@@ -31,7 +31,9 @@ export default function OutreachPage() {
   const { contacts, loading } = useOutreachContacts()
   const usage = useApolloUsage()
 
-  const [mode, setMode] = useState('search') // 'search' | 'paste'
+  // Paste URLs is the default: it is how this page is actually used — the
+  // committee arrives with LinkedIn profiles already in hand.
+  const [mode, setMode] = useState('paste') // 'paste' | 'search'
   const [urlText, setUrlText] = useState('')
   const [wantPhone, setWantPhone] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -44,7 +46,6 @@ export default function OutreachPage() {
   const [importantOnly, setImportantOnly] = useState(false)
   const [view, setView] = useState('contacts') // 'contacts' | 'company'
   const [expandedCompany, setExpandedCompany] = useState(null)
-  const [showExtractorTally, setShowExtractorTally] = useState(false)
 
   // People-search state
   const [searchTitle, setSearchTitle] = useState('')
@@ -124,7 +125,6 @@ export default function OutreachPage() {
 
   // Company grouping + per-extractor tally (respect the active search filter).
   const companyGroups = useMemo(() => groupByCompany(filteredContacts), [filteredContacts])
-  const extractorTally = useMemo(() => tallyByExtractor(filteredContacts), [filteredContacts])
 
   const exportContacts = () => {
     const rows = contactsToExportRows(filteredContacts)
@@ -251,11 +251,14 @@ export default function OutreachPage() {
           <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface)', padding: 16 }}>
             {/* Mode toggle */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
-              <button onClick={() => setMode('search')} style={{ ...modePill, ...(mode === 'search' ? modePillActive : {}) }}>
-                <SearchIcon size={13} /> Search people
-              </button>
+              {/* Paste URLs first: it is the default and the common path, so
+                  the selected pill reads first rather than sitting to the
+                  right of an unselected one. */}
               <button onClick={() => setMode('paste')} style={{ ...modePill, ...(mode === 'paste' ? modePillActive : {}) }}>
                 <Link2 size={13} /> Paste URLs
+              </button>
+              <button onClick={() => setMode('search')} style={{ ...modePill, ...(mode === 'search' ? modePillActive : {}) }}>
+                <SearchIcon size={13} /> Search people
               </button>
             </div>
 
@@ -491,31 +494,6 @@ export default function OutreachPage() {
                 Important · {importantCount}
               </button>
             ) : null}
-          </div>
-        )}
-
-        {/* Extraction tally — collapsed by default; a small toggle reveals it */}
-        {extractorTally.length > 0 && (
-          <div>
-            <button
-              onClick={() => setShowExtractorTally(v => !v)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'var(--font-sans)', fontSize: 12, color: 'var(--text-3)', padding: 0 }}
-            >
-              {showExtractorTally ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <UserCheck size={12} />
-              Extraction tally{showExtractorTally ? '' : ` (${extractorTally.length})`}
-            </button>
-            {showExtractorTally && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                {extractorTally.map(t => (
-                  <span key={t.email} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 20, padding: '3px 10px' }}>
-                    <UserCheck size={12} style={{ color: 'var(--text-3)' }} />
-                    {t.label}
-                    <strong style={{ color: 'var(--accent)', fontVariantNumeric: 'tabular-nums' }}>{t.count}</strong>
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
