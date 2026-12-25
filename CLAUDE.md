@@ -735,9 +735,11 @@ Actions: `writeIntel`, `uploadIntel`, `deleteIntel` in `permissions.js`. Page `i
 
 ### IIFT Benchmark
 
-`useIntel.js` builds an in-memory set of normalised company names from `/students` where `_placed_final` or `_placed_summer` is true and the placement date is within the last 2 calendar years. Each intel record gets `_iiftStatus: 'at_iift' | 'gap'` attached at read time — this is never stored in Firestore.
+`useIntel.js` builds an in-memory list of company names from `/students` where `_placed_final` or `_placed_summer` is true and the placement date is within the last 2 calendar years. Each intel record gets `_iiftStatus: 'at_iift' | 'gap'` attached at read time by the exported `classifyIiftStatus(record, iiftNames)` — this is never stored in Firestore.
 
-Fuzzy matching in `intel.js → fuzzyMatch()`: normalises both strings (uppercase, strip non-alphanumeric), checks containment, then token overlap for strings ≥ 4 chars.
+Matching goes through **`companyMatch.js → matchTier()`**, accepting `'exact'` and `'high'` and rejecting `'weak'`/`null`. It was previously `intel.js → fuzzyMatch()`, which matched on any shared ≥4-character token and therefore counted unrelated companies as placed at IIFT ("State Bank of India" via "ICICI Bank", "Power Finance Corporation" via "SABIC"). `CompanyDrawer.jsx`'s IIFT History tab already used `matchTier`, so the two answers in that drawer now agree.
+
+`fuzzyMatch` is retained, unchanged, for the drawer's **All Records** tab only — a different question (which intel rows describe the same recruiter), where a human reads the list. Do not reuse it for benchmark or cross-source matching; new matching logic belongs in `companyMatch.js`.
 
 ### Upload flow
 

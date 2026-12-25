@@ -974,18 +974,68 @@ describe('Edge cases', () => {
   })
 
   it('fuzzyMatch behaviour is unchanged', () => {
-    // REGRESSION PIN. fuzzyMatch drives the IIFT benchmark (`_iiftStatus` in
-    // useIntel.js): every intel record is labelled 'at_iift' or 'gap' by this
-    // function, so a change here silently rewrites the headline "IIFT Gap"
-    // signal across the whole Intel page.
+    // REGRESSION PIN. fuzzyMatch NO LONGER drives the IIFT benchmark — that
+    // moved to companyMatch.js `matchTier` (see classifyIiftStatus in
+    // useIntel.js), because fuzzyMatch matches on any shared >=4-char token
+    // and so counted ~279 companies as placed at IIFT that are not: 'State
+    // Bank of India' matched via 'ICICI Bank', 'Power Finance Corporation'
+    // via 'SABIC'.
     //
-    // It is known to be loose — it matches on any shared >=4-char token, so
-    // 'Bandhan Bank' matches 'ICICI Bank'. That looseness is NOT to be fixed
-    // here. The safe matcher for NEW cross-source work (intel x outreach
-    // contacts x alumni) is src/lib/companyMatch.js, which is tier-based and
-    // was validated against live production data. Add matching logic there;
-    // leave fuzzyMatch alone.
+    // fuzzyMatch is RETAINED for one remaining caller: the "All Records" tab
+    // in CompanyDrawer.jsx, which asks a different question — which other
+    // intel rows describe this same recruiter — and where looseness is
+    // survivable because a human reads the resulting list.
+    //
+    // So this pin still matters, just for a smaller blast radius. All NEW
+    // matching work belongs in companyMatch.js, not here.
     expect(fuzzyMatch('Boston Consulting Group', 'BCG')).toBe(false)
     expect(fuzzyMatch('Deloitte Consulting', 'Deloitte')).toBe(true)
+  })
+
+  // ── Benchmark matcher regression: the measured false positives ─────────────
+  // Each pair below was flagged 'at_iift' by the old fuzzyMatch benchmark on
+  // live production data. They are different companies and must read as GAP.
+  describe('classifyIiftStatus rejects the measured false positives', () => {
+    const cases = [
+      ['State Bank of India',         'ICICI Bank'],
+      ['Standard Chartered Bank',     'ICICI Bank'],
+      ['Avendus Capital',             'Aditya Birla Capital'],
+      ['Gaja Capital',                'Aditya Birla Capital'],
+      ['Power Finance Corporation',   'SABIC'],
+      ['Hero Fincorp',                'Hero MotoCorp'],
+      ['Info Edge (India)',           'Deloitte India'],
+    ]
+
+    it.each(cases)('%s is not matched by %s', (recruiter, iiftCompany) => {
+      expect(classifyIiftStatus({ recruiterName: recruiter, alias: '' }, [iiftCompany]))
+        .toBe('gap')
+    })
+  })
+
+  describe('classifyIiftStatus still resolves genuine matches', () => {
+    const cases = [
+      ['KPMG India',    'KPMG'],
+      ['Asian Paints',  'Asian Paints India'],
+      ['Accenture',     'Accenture Strategy and Consulting'],
+      ['Deloitte USI',  'Deloitte'],
+    ]
+
+    it.each(cases)('%s matches %s', (recruiter, iiftCompany) => {
+      expect(classifyIiftStatus({ recruiterName: recruiter, alias: '' }, [iiftCompany]))
+        .toBe('at_iift')
+    })
+
+    it('matches on alias when recruiterName does not', () => {
+      expect(classifyIiftStatus({ recruiterName: 'Unrelated Co', alias: 'KPMG' }, ['KPMG India']))
+        .toBe('at_iift')
+    })
+
+    it('returns gap for an empty IIFT list', () => {
+      expect(classifyIiftStatus({ recruiterName: 'KPMG', alias: '' }, [])).toBe('gap')
+    })
+
+    it('returns gap for a missing record', () => {
+      expect(classifyIiftStatus(null, ['KPMG'])).toBe('gap')
+    })
   })
 })

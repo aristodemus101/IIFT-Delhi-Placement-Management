@@ -12,7 +12,8 @@ import { useMemo } from 'react'
 import { where } from 'firebase/firestore'
 import { db } from './firebase'
 import { useCachedCollection } from './firestoreCache'
-import { fuzzyMatch, normalizeId } from './intel'
+import { normalizeId } from './intel'
+import { matchTier } from './companyMatch'
 
 const INTEL_CONSTRAINTS = [where('_deleted', '==', false)]
 
@@ -22,15 +23,38 @@ const INTEL_CONSTRAINTS = [where('_deleted', '==', false)]
 // pipeline.test.js used to re-implement this inline, which meant they stayed
 // green no matter what production did — a false green. Call this instead.
 //
+// MATCHER: companyMatch.js `matchTier`, accepting 'exact' and 'high' and
+// rejecting null — the same rule CompanyDrawer's IIFT History tab already
+// used. This replaced `fuzzyMatch`, which matches on any shared >=4-character
+// token and so counted companies as placed at IIFT that plainly are not:
+// "State Bank of India" and "Standard Chartered Bank" both matched via ICICI
+// Bank, "Power Finance Corporation" via SABIC, "Hero Fincorp" via Hero MotoCorp.
+// Measured on live data, fuzzyMatch flagged 471 of 1,112 companies (42%) as At
+// IIFT against matchTier's 192 (17%); roughly 279 were false. Those companies
+// belong in the IIFT Gap list, which is the thing this page exists to show.
+//
+// 'weak' is rejected: the benchmark renders an unhedged badge, and a badge is
+// the wrong place for a maybe. Same call the drawer makes.
+//
+// fuzzyMatch is NOT changed or removed — CompanyDrawer's "All Records" tab
+// still uses it for a different question (which intel rows describe the same
+// recruiter), where looseness is survivable because a human reads the list.
+//
 // @param record         an intel record (recruiterName / alias)
 // @param iiftNames      raw company names placed at IIFT in the window
 // @returns 'at_iift' | 'gap'
 export function classifyIiftStatus(record, iiftNames) {
   if (!record || !iiftNames || iiftNames.length === 0) return 'gap'
   const matched = iiftNames.some(
-    iiftName => fuzzyMatch(record.recruiterName, iiftName) || fuzzyMatch(record.alias, iiftName)
+    iiftName => isBenchmarkMatch(record.recruiterName, iiftName)
+             || isBenchmarkMatch(record.alias, iiftName)
   )
   return matched ? 'at_iift' : 'gap'
+}
+
+function isBenchmarkMatch(a, b) {
+  const tier = matchTier(a, b)
+  return tier === 'exact' || tier === 'high'
 }
 
 export function useIntel({ students = [] } = {}) {
