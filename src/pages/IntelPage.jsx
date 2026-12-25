@@ -462,6 +462,7 @@ export default function IntelPage() {
             totalAtIift={totalAtIift}
             totalGap={totalGap}
             onCardClick={r => setSelectedRecord(r.appearances[0])}
+            narrow={narrow}
           />
         )}
 
@@ -613,12 +614,15 @@ function CompanyCard({ company, onClick }) {
   )
 }
 
-function BenchmarkView({ companies, totalAtIift, totalGap, onCardClick }) {
+function BenchmarkView({ companies, totalAtIift, totalGap, onCardClick, narrow = false }) {
   const atIift = companies.filter(c => c._iiftStatus === 'at_iift')
   const gap    = companies.filter(c => c._iiftStatus === 'gap')
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
+    // Two 1fr columns of company cards are unusable at phone width. `narrow`
+    // already exists on the page for the Pager; it was simply never passed
+    // down here, so the view that matters most was the one that broke.
+    <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : '1fr 1fr', gap: 20 }}>
       <BenchmarkColumn
         title="At IIFT"
         count={totalAtIift}
