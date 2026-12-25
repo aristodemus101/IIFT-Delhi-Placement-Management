@@ -156,6 +156,12 @@ describe('Pager', () => {
     expect(screen.getByText(/1,000/)).toBeTruthy()
   })
 
+  it('supports a custom item label and page-size label', () => {
+    render(<Pager {...base} itemLabel="companies" pageSizeLabel="Companies" />)
+    expect(screen.getByText(/of 1,000 companies/)).toBeTruthy()
+    expect(screen.getByLabelText('Companies per page')).toBeTruthy()
+  })
+
   it('marks the current page for assistive tech', () => {
     render(<Pager {...base} />)
     expect(screen.getByLabelText('Page 5').getAttribute('aria-current')).toBe('page')
@@ -194,6 +200,7 @@ describe('Pager', () => {
     render(<Pager {...base} narrow />)
     expect(screen.getByText('Page 5 of 20')).toBeTruthy()
     expect(screen.queryByLabelText('Page 6')).toBeNull()
+    expect(screen.getByRole('navigation', { name: 'Pagination' })).toBeTruthy()
   })
 
   it('says "No records" rather than "0–0 of 0"', () => {

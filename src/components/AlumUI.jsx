@@ -438,6 +438,7 @@ export function useToast() {
 export function Pager({
   page, totalPages, totalRows, pageSize, pageList: pages,
   onPage, onPageSize, pageSizes = [25, 50, 100, 200], narrow = false,
+  itemLabel = 'records', pageSizeLabel = 'Rows',
 }) {
   const [jump, setJump] = useState('')
   const from = totalRows === 0 ? 0 : (page - 1) * pageSize + 1
@@ -454,7 +455,7 @@ export function Pager({
 
   if (narrow) {
     return (
-      <div style={{
+      <nav aria-label="Pagination" style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         gap: 10, padding: '10px 14px', borderTop: '1px solid var(--border)',
         background: 'var(--surface)',
@@ -468,7 +469,7 @@ export function Pager({
         <button type="button" style={btn(page < totalPages)} disabled={page >= totalPages} onClick={() => onPage(page + 1)}>
           Next ›
         </button>
-      </div>
+      </nav>
     )
   }
 
@@ -484,7 +485,7 @@ export function Pager({
       <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' }}>
         {totalRows === 0
           ? 'No records'
-          : <>Showing <strong style={{ color: 'var(--text)' }}>{from.toLocaleString('en-IN')}–{to.toLocaleString('en-IN')}</strong> of {totalRows.toLocaleString('en-IN')}</>}
+          : <>Showing <strong style={{ color: 'var(--text)' }}>{from.toLocaleString('en-IN')}–{to.toLocaleString('en-IN')}</strong> of {totalRows.toLocaleString('en-IN')} {itemLabel}</>}
       </span>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
@@ -542,11 +543,11 @@ export function Pager({
       ) : null}
 
       <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>
-        Rows
+        {pageSizeLabel}
         <select
           value={pageSize}
           onChange={(e) => onPageSize(Number(e.target.value))}
-          aria-label="Rows per page"
+          aria-label={`${pageSizeLabel} per page`}
           style={{
             padding: '5px 6px', fontSize: 'var(--text-sm)', fontFamily: 'inherit',
             border: '1px solid var(--border)', borderRadius: 'var(--radius)',

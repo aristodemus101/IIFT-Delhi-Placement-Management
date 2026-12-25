@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Badge } from '../../components/UI'
 import { ChevronDown, ChevronRight, MoreVertical } from 'lucide-react'
 import CompanyLogo from './CompanyLogo'
@@ -79,6 +79,10 @@ export default function IntelTable({ records, onRowClick, contextMenu }) {
     if (groups.length <= 10) return new Set(groups.map(g => g.key))
     return new Set()
   })
+
+  useEffect(() => {
+    setExpandedKeys(groups.length <= 10 ? new Set(groups.map(g => g.key)) : new Set())
+  }, [groups])
 
   const allExpanded = expandedKeys.size === groups.length
   const toggleAll = () => {

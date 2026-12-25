@@ -35,7 +35,7 @@ export default function ReleaseHistory({ currentVersion }) {
     <section
       style={{
         background: 'var(--surface)', border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-lg)', overflow: 'hidden',
+        borderRadius: 'var(--radius-lg)', overflow: 'hidden', flexShrink: 0,
       }}
       aria-labelledby="release-history-heading"
     >
