@@ -24,6 +24,20 @@
 
 export const RELEASES = [
   {
+    version: 'v1.2.0',
+    date: '2026-12-25',
+    title: 'See everyone you know at a company',
+    kind: 'feature',
+    notes: [
+      'Open any company on the Intel page and two new tabs show the outreach contacts the committee has extracted there, and the alumni who work there — so "do we know anyone at this company" is one search instead of three.',
+      'Company names are matched across Intel, Outreach and Alum Base even when they are written differently. Matches are labelled as exact or likely, weaker guesses are kept separate, and every row shows the name it matched on so a wrong match is easy to spot.',
+      'Alumni appear by name, role and batch only. Phone numbers and email addresses stay restricted to the roles that already hold alum contact access, exactly as on Alum Base.',
+      'Searching a company with no intel record now tells you what we do have, rather than showing an empty result — which is the case where the question matters most.',
+      'The Intel page loads much faster: it listed every company at once, and now pages through them 50 at a time. The IIFT benchmark counts still reflect the whole list, not just the page on screen.',
+      'Fixed a matching fault that credited companies with IIFT history they did not have — "EY" was matching "Bulls Eye Nashik Center". Some benchmark counts will shift in both directions as a result, and are now correct.',
+    ],
+  },
+  {
     version: 'v1.1.11',
     date: '2026-12-25',
     title: 'Everyone gets the current version',
