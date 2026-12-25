@@ -444,6 +444,32 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ── Company ownership ───────────────────────────────────────────────────
+    // Who on the committee owns the relationship with a company. Keyed by the
+    // CANONICAL company name (see src/lib/companyMatch.js) so "Accenture" and
+    // "Accenture S&C" are one assignment, not two — 41 companies in the live
+    // data would otherwise split across spellings.
+    //
+    // Readable by every recognised role: a TPO looking at a company should be
+    // able to see who to ask, even though they cannot reassign it.
+    match /companyOwners/{companyKey} {
+      allow read:   if hasAnyRole();
+      allow create, update: if hasRole();
+      // Never deleted from the client. Unassigning sets ownerUid to null so
+      // the handover trail below keeps its subject.
+      allow delete: if false;
+
+      // Append-only handover log. One doc per change: who it moved from, to
+      // whom, who moved it, when, and why. Immutable once written — an audit
+      // trail that can be edited answers nothing.
+      match /history/{entryId} {
+        allow read:   if hasAnyRole();
+        allow create: if hasRole()
+                         && request.resource.data.changedBy == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
     match /alumCohortAssignments/{cohortId} {
       allow read:   if canReadAlumni();
       allow create, update, delete: if canAssignAlumni();
