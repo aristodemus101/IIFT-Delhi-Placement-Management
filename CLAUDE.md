@@ -33,6 +33,12 @@ incompatible with Node.js v20.x`), so the deploy step fails even when build
 passes. Cloud Functions also run `nodejs22`.
 
 **Generate `package-lock.json` with npm 10.8.2 (Node 20's npm), not npm 11.**
+This is not historical advice — it bit again on 2026-12-25 during the
+dependency upgrade, failing two production deploys. Use nvm:
+`export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"` then `npm install`.
+Verify afterwards that ALL 49 `@esbuild/*` entries carry `"optional": true`,
+including the nested `vitest/node_modules/@esbuild/*` ones — checking only the
+top-level entries gives a false pass.
 npm 11 drops `"optional": true` from 26 of the 49 `@esbuild/*` platform
 packages, so `npm ci` then fails on the Linux runner with:
 
