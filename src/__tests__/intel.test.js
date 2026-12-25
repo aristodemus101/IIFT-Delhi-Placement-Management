@@ -31,6 +31,7 @@ import {
 import {
   filterIntelRecords,
   aggregateByCompany,
+  classifyIiftStatus,
 } from '../lib/useIntel.js'
 import {
   PAGE_ACCESS,
@@ -597,7 +598,10 @@ describe('aggregateByCompany', () => {
 
 // ─── 9. IIFT benchmark join (iiftCompanySet + fuzzyMatch) ────────────────────
 describe('IIFT benchmark join logic', () => {
-  // Replicate the iiftCompanySet construction from useIntel.js
+  // The company-list construction still lives inside the useIntel hook's memo,
+  // so it is mirrored here — but it now yields the RAW names the real
+  // classifier is fed, and classification itself goes through the exported
+  // classifyIiftStatus rather than a local copy of it.
   function buildIiftSet(students, cutoffYear) {
     const set = new Set()
     students.forEach(s => {
@@ -609,22 +613,16 @@ describe('IIFT benchmark join logic', () => {
         : null
 
       if (s._placed_final && s._placement_final?.company && finalYear >= cutoffYear) {
-        set.add(normalizeId(s._placement_final.company))
+        set.add(s._placement_final.company)
       }
       if (s._placed_summer && s._placement_summer?.company && summerYear >= cutoffYear) {
-        set.add(normalizeId(s._placement_summer.company))
+        set.add(s._placement_summer.company)
       }
     })
     return set
   }
 
-  function classifyRecord(record, iiftSet) {
-    if (iiftSet.size === 0) return 'gap'
-    const match = [...iiftSet].some(
-      name => fuzzyMatch(record.recruiterName, name) || fuzzyMatch(record.alias, name)
-    )
-    return match ? 'at_iift' : 'gap'
-  }
+  const classifyRecord = (record, iiftSet) => classifyIiftStatus(record, [...iiftSet])
 
   const currentYear = new Date().getFullYear()
   const cutoff = currentYear - 2
@@ -653,17 +651,17 @@ describe('IIFT benchmark join logic', () => {
 
   it('includes companies from final placements within last 2 years', () => {
     const set = buildIiftSet(students, cutoff)
-    expect(set.has('KPMGINDIA')).toBe(true)
+    expect(set.has('KPMG India')).toBe(true)
   })
 
   it('includes companies from summer placements within last 2 years', () => {
     const set = buildIiftSet(students, cutoff)
-    expect(set.has('MCKINSEY')).toBe(true)
+    expect(set.has('McKinsey')).toBe(true)
   })
 
   it('excludes companies from placements older than 2 years', () => {
     const set = buildIiftSet(students, cutoff)
-    expect(set.has('BAIN')).toBe(false)
+    expect(set.has('Bain')).toBe(false)
   })
 
   it('classifies intel record as at_iift when fuzzy match found', () => {
@@ -700,7 +698,7 @@ describe('IIFT benchmark join logic', () => {
     expect(() => buildIiftSet(s, cutoff)).not.toThrow()
     // finalYear will be NaN, comparison NaN >= cutoff = false → not included
     const set = buildIiftSet(s, cutoff)
-    expect(set.has('XYZCORP')).toBe(false)
+    expect(set.has('XYZ Corp')).toBe(false)
   })
 })
 

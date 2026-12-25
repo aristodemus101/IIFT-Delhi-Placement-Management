@@ -6,8 +6,8 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { dedupKey, normalizeId, fuzzyMatch, parseIntelRows, blankIntelRecord, INTEL_CYCLES, INTEL_SECTORS } from '../lib/intel.js'
-import { filterIntelRecords, aggregateByCompany } from '../lib/useIntel.js'
+import { dedupKey, parseIntelRows, blankIntelRecord, INTEL_CYCLES, INTEL_SECTORS } from '../lib/intel.js'
+import { filterIntelRecords, aggregateByCompany, classifyIiftStatus } from '../lib/useIntel.js'
 import { STUDENTS, INTEL_RECORDS, studentCohort } from './mockData.js'
 
 // ── Build IIFT company set from students (mirrors useIntel iiftCompanySet) ───
@@ -24,24 +24,22 @@ function buildIiftSet(students, currentYear = new Date().getFullYear()) {
       : null
 
     if (s._placed_final && s._placement_final?.company && finalYear >= cutoff) {
-      set.add(normalizeId(s._placement_final.company))
+      set.add(s._placement_final.company)
     }
     if (s._placed_summer && s._placement_summer?.company && summerYear >= cutoff) {
-      set.add(normalizeId(s._placement_summer.company))
+      set.add(s._placement_summer.company)
     }
   })
   return set
 }
 
-// ── Enrich intel records with IIFT status (mirrors useIntel enriched memo) ───
+// ── Enrich intel records with IIFT status ────────────────────────────────────
+// Calls the REAL exported classifier. This used to be a local re-implementation
+// of the hook's memo, so the suite stayed green however production behaved.
 
 function enrichIntel(records, iiftSet) {
-  return records.map(r => {
-    const matchesIift = iiftSet.size > 0 && [...iiftSet].some(
-      iiftName => fuzzyMatch(r.recruiterName, iiftName) || fuzzyMatch(r.alias, iiftName)
-    )
-    return { ...r, _iiftStatus: matchesIift ? 'at_iift' : 'gap' }
-  })
+  const names = [...iiftSet]
+  return records.map(r => ({ ...r, _iiftStatus: classifyIiftStatus(r, names) }))
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -54,15 +52,15 @@ describe('IIFT company set pipeline', () => {
     const set = buildIiftSet(STUDENTS, 2026)
     expect(set.size).toBeGreaterThan(0)
     // McKinsey placed at IIFT (s1 final: Goldman Sachs, s1 summer: McKinsey)
-    expect(set.has(normalizeId('Goldman Sachs'))).toBe(true)
-    expect(set.has(normalizeId('McKinsey & Company'))).toBe(true)
+    expect(set.has('Goldman Sachs')).toBe(true)
+    expect(set.has('McKinsey & Company')).toBe(true)
   })
 
   it('excludes companies from placements older than 2 years', () => {
     // Use 2026 → cutoff = 2024. Asian Paints placed in 2024-04 (s5, summer)
     // 2024 >= 2024 → included
     const set = buildIiftSet(STUDENTS, 2026)
-    expect(set.has(normalizeId('Asian Paints'))).toBe(true)
+    expect(set.has('Asian Paints')).toBe(true)
   })
 
   it('excludes placements from before the window', () => {
@@ -74,14 +72,16 @@ describe('IIFT company set pipeline', () => {
   it('handles students with both summer and final placements', () => {
     // s1: summer=McKinsey, final=Goldman Sachs. Both within window
     const set = buildIiftSet(STUDENTS, 2026)
-    expect(set.has(normalizeId('McKinsey & Company'))).toBe(true)
-    expect(set.has(normalizeId('Goldman Sachs'))).toBe(true)
+    expect(set.has('McKinsey & Company')).toBe(true)
+    expect(set.has('Goldman Sachs')).toBe(true)
   })
 
-  it('uses normalizeId for company names (strips punctuation)', () => {
+  it('keeps the raw company name, punctuation and all', () => {
     const set = buildIiftSet(STUDENTS, 2026)
-    // "McKinsey & Company" → "MCKINSEYCOMPANY"
-    expect(set.has('MCKINSEYCOMPANY')).toBe(true)
+    // The classifier is fed RAW names so it can token-split them; normalising
+    // here would throw away the word boundaries matching depends on.
+    expect(set.has('McKinsey & Company')).toBe(true)
+    expect(set.has('MCKINSEYCOMPANY')).toBe(false)
   })
 
   it('excludes unplaced students', () => {

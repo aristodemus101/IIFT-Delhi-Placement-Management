@@ -16,6 +16,23 @@ import { fuzzyMatch, normalizeId } from './intel'
 
 const INTEL_CONSTRAINTS = [where('_deleted', '==', false)]
 
+// ── Benchmark classifier ──────────────────────────────────────────────────────
+// THE one place that decides whether an intel record counts as "At IIFT".
+// Exported so the tests can exercise the real thing: both intel.test.js and
+// pipeline.test.js used to re-implement this inline, which meant they stayed
+// green no matter what production did — a false green. Call this instead.
+//
+// @param record         an intel record (recruiterName / alias)
+// @param iiftNames      raw company names placed at IIFT in the window
+// @returns 'at_iift' | 'gap'
+export function classifyIiftStatus(record, iiftNames) {
+  if (!record || !iiftNames || iiftNames.length === 0) return 'gap'
+  const matched = iiftNames.some(
+    iiftName => fuzzyMatch(record.recruiterName, iiftName) || fuzzyMatch(record.alias, iiftName)
+  )
+  return matched ? 'at_iift' : 'gap'
+}
+
 export function useIntel({ students = [] } = {}) {
   // CACHED, not live. 3,260 intel records change in batches — someone uploads
   // a sheet or edits one company — not continuously while you watch. Holding a
@@ -57,14 +74,10 @@ export function useIntel({ students = [] } = {}) {
   }, [students])
 
   // ── Attach IIFT status to each intel record ───────────────────────────────
-  const enriched = useMemo(() => {
-    return records.map(r => {
-      const matchesIift = iiftPlacedNames.length > 0 && iiftPlacedNames.some(
-        iiftName => fuzzyMatch(r.recruiterName, iiftName) || fuzzyMatch(r.alias, iiftName)
-      )
-      return { ...r, _iiftStatus: matchesIift ? 'at_iift' : 'gap' }
-    })
-  }, [records, iiftPlacedNames])
+  const enriched = useMemo(
+    () => records.map(r => ({ ...r, _iiftStatus: classifyIiftStatus(r, iiftPlacedNames) })),
+    [records, iiftPlacedNames],
+  )
 
   // ── Derived filter options ─────────────────────────────────────────────────
   const colleges = useMemo(() => {
