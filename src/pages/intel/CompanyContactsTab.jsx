@@ -1,5 +1,6 @@
 import React from 'react'
 import { Badge } from '../../components/UI'
+import { ExternalLink } from 'lucide-react'
 import { MatchHeader, MatchGroup, WeakGroups } from './CompanyAlumniTab'
 
 /**
@@ -68,16 +69,63 @@ function ContactRows({ rows = [] }) {
               {[c.title, c.company || c.organizationName].filter(Boolean).join(' · ')}
             </div>
           )}
-          {c.email && (
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 3, wordBreak: 'break-all' }}>
-              {c.email}
+          {c.location ? (
+            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{c.location}</div>
+          ) : null}
+
+          {/* Email and phone are selectable and actionable — these are the
+              reason the committee spent credits. mailto/tel so a click does the
+              obvious thing rather than forcing a copy-paste. */}
+          {c.email ? (
+            <div style={{ marginTop: 4 }}>
+              <a
+                href={`mailto:${c.email}`}
+                onClick={e => e.stopPropagation()}
+                style={{ fontSize: 12, color: 'var(--accent-text)', textDecoration: 'none', wordBreak: 'break-all' }}
+              >
+                {c.email}
+              </a>
             </div>
-          )}
-          {c.phone && (
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-              {c.phone}
+          ) : null}
+          {c.phone ? (
+            <div style={{ marginTop: 2 }}>
+              <a
+                href={`tel:${String(c.phone).replace(/\s+/g, '')}`}
+                onClick={e => e.stopPropagation()}
+                style={{ fontSize: 12, color: 'var(--accent-text)', textDecoration: 'none', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {c.phone}
+              </a>
             </div>
-          )}
+          ) : null}
+          {/* A phone reveal was requested and has not landed yet — say so, or
+              the card looks like it simply has no number. */}
+          {!c.phone && c.phoneStatus === 'requested' ? (
+            <div style={{ fontSize: 11, color: 'var(--amber-text)', marginTop: 2 }}>
+              Phone requested — arrives shortly
+            </div>
+          ) : null}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+            {c.linkedinUrl ? (
+              <a
+                href={c.linkedinUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={e => e.stopPropagation()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 11, fontWeight: 500, color: 'var(--accent-text)', textDecoration: 'none' }}
+              >
+                LinkedIn <ExternalLink size={10} aria-hidden="true" />
+              </a>
+            ) : null}
+            {/* Who spent the credit. Useful for asking them what happened on
+                the call before spending another one. */}
+            {(c.enrichedBy?.email || c.enrichedBy) ? (
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                Extracted by {String(c.enrichedBy?.email || c.enrichedBy).split('@')[0]}
+              </span>
+            ) : null}
+          </div>
         </div>
       ))}
       {hidden > 0 && (

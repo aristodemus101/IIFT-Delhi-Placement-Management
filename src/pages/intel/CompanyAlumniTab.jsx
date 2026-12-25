@@ -1,6 +1,6 @@
 import React, { useState, useId } from 'react'
 import { Badge } from '../../components/UI'
-import { ChevronRight, ChevronDown } from 'lucide-react'
+import { ChevronRight, ChevronDown, ExternalLink } from 'lucide-react'
 import { tierLabel } from '../../lib/companyMatch'
 
 /**
@@ -60,25 +60,65 @@ function AlumniRows({ rows = [] }) {
             padding: '8px 10px', background: 'var(--surface2)',
           }}
         >
-          <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>
-            {a.name || '—'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>
+              {a.name || '—'}
+            </span>
+            {/* Do-not-contact is the one flag that changes whether you act, so
+                it leads rather than sitting with the metadata. */}
+            {a.doNotContact ? <Badge color="red">Do not contact</Badge> : null}
+            {a.unverified ? <Badge color="amber">Unverified</Badge> : null}
           </div>
+
           <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
             {a.role || 'Role not on record'}
-            {a.batch ? (
-              <>
-                {' · '}
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{a.batch}</span>
-              </>
+            {/* batch is null on ~12% of records; only render when present, or
+                the row shows a stray separator. */}
+            {a.batch ? <>{' · '}<span style={{ fontVariantNumeric: 'tabular-nums' }}>{a.batch}</span></> : null}
+            {a.location ? <>{' · '}{a.location}</> : null}
+          </div>
+
+          {a.domain ? (
+            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{a.domain}</div>
+          ) : null}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+            {/* LinkedIn is a public profile URL and sits on the alum doc, which
+                every recognised role may read — it is NOT part of the
+                alum.contacts-gated subcollection. Safe to surface, and it is
+                how most people will actually make contact. */}
+            {a.linkedin ? (
+              <a
+                href={a.linkedin}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={e => e.stopPropagation()}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 3,
+                  fontSize: 11, fontWeight: 500, color: 'var(--accent-text)',
+                  textDecoration: 'none',
+                }}
+              >
+                LinkedIn <ExternalLink size={10} aria-hidden="true" />
+              </a>
+            ) : null}
+
+            {/* Reachability only — never the value itself. */}
+            {(a.hasPhone || a.hasEmail) ? (
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                {[a.hasPhone && 'Phone on file', a.hasEmail && 'Email on file']
+                  .filter(Boolean).join(' · ')}
+              </span>
+            ) : null}
+
+            {/* Someone has already called: say so, so two people do not both
+                reach out cold. */}
+            {a.callCount > 0 ? (
+              <span style={{ fontSize: 11, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>
+                {a.callCount} call{a.callCount === 1 ? '' : 's'} logged
+              </span>
             ) : null}
           </div>
-          {/* Reachability only — never the value itself. */}
-          {(a.hasPhone || a.hasEmail) && (
-            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>
-              {[a.hasPhone && 'Phone on file', a.hasEmail && 'Email on file']
-                .filter(Boolean).join(' · ')}
-            </div>
-          )}
         </div>
       ))}
       {hidden > 0 && (

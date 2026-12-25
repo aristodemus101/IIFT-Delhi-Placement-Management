@@ -149,21 +149,50 @@ export default function IntelTable({ records, onRowClick, contextMenu }) {
                     background: 'color-mix(in srgb, var(--surface2) 45%, transparent)',
                     cursor: 'pointer',
                   }}
-                  onClick={() => toggleGroup(group.key)}
+                  // Clicking anywhere else on the company row opens the panel,
+                  // matching the name button. Expanding is the chevron's job.
+                  onClick={() => onRowClick(group.records[0])}
+                  title={`Open ${group.recruiterName}`}
                 >
                   {/* Company cell */}
                   <td style={{ padding: '9px 14px', whiteSpace: 'nowrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {/* Chevron */}
-                      <span style={{ color: 'var(--text-3)', display: 'flex', flexShrink: 0, transition: 'transform 0.15s ease', transform: isExpanded ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
+                      {/* Chevron — expand/collapse only. Kept as its own button
+                          so the two actions on this row are separable: the
+                          chevron shows the appearances, the NAME opens the
+                          company. Previously the whole row toggled and the only
+                          way to open the panel was clicking the sector badge,
+                          which is invisible as a target. */}
+                      <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); toggleGroup(group.key) }}
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} appearances for ${group.recruiterName}`}
+                        style={{
+                          border: 'none', background: 'none', padding: 0, cursor: 'pointer',
+                          color: 'var(--text-3)', display: 'flex', flexShrink: 0,
+                          transition: 'transform 0.15s ease',
+                          transform: isExpanded ? 'rotate(0deg)' : 'rotate(-90deg)',
+                        }}
+                      >
                         <ChevronDown size={13} />
-                      </span>
-                      {/* Logo */}
-                      <CompanyLogo name={group.recruiterName} size={26} fallbackColor={accentColor} />
-                      {/* Name */}
-                      <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>
-                        {group.recruiterName}
-                      </span>
+                      </button>
+                      {/* Logo + name open the company panel. */}
+                      <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); onRowClick(group.records[0]) }}
+                        title={`Open ${group.recruiterName}`}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 8,
+                          border: 'none', background: 'none', padding: 0,
+                          cursor: 'pointer', font: 'inherit', textAlign: 'left',
+                        }}
+                      >
+                        <CompanyLogo name={group.recruiterName} size={26} fallbackColor={accentColor} />
+                        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>
+                          {group.recruiterName}
+                        </span>
+                      </button>
                       {/* Appearance count pill */}
                       <span style={{
                         fontSize: 10.5, fontWeight: 600, color: 'var(--text-3)',
@@ -176,11 +205,7 @@ export default function IntelTable({ records, onRowClick, contextMenu }) {
                     </div>
                   </td>
                   {/* Sector spans college + year columns */}
-                  <td
-                    colSpan={2}
-                    style={{ padding: '9px 14px', whiteSpace: 'nowrap' }}
-                    onClick={e => { e.stopPropagation(); onRowClick(group.records[0]) }}
-                  >
+                  <td colSpan={2} style={{ padding: '9px 14px', whiteSpace: 'nowrap' }}>
                     {group.sector
                       ? <Badge color="gray">{group.sector}</Badge>
                       : <span style={{ color: 'var(--text-3)', fontSize: 12 }}>—</span>}
