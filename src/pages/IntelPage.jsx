@@ -5,19 +5,28 @@ import { usePermissions } from '../lib/usePermissions'
 import { useStudentsContext } from '../lib/StudentsContext'
 import { freshnessLabel } from '../lib/firestoreCache'
 import { useIntel, filterIntelRecords, aggregateByCompany } from '../lib/useIntel'
+import { pageList } from '../lib/alumni'
+import { Pager } from '../components/AlumUI'
 import { softDeleteIntel } from '../lib/intel'
+import { lookupCompany } from '../lib/companyMatch'
+import { useCompanyLinks } from '../lib/useCompanyLinks'
 import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI'
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
   AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw,
 } from 'lucide-react'
-import IntelTable, { sectorColor } from './intel/IntelTable'
+import IntelTable, { groupByCompany, sectorColor } from './intel/IntelTable'
 import CompanyLogo from './intel/CompanyLogo'
 import CompanyDrawer from './intel/CompanyDrawer'
 import IntelEditModal from './intel/IntelEditModal'
 import UploadModal from './intel/UploadModal'
 
 const VIEW = { TABLE: 'table', CARDS: 'cards', BENCHMARK: 'benchmark' }
+const INTEL_PAGE_SIZES = [25, 50, 100, 200]
+
+function pageItems(items, page, pageSize) {
+  return items.slice((page - 1) * pageSize, page * pageSize)
+}
 
 function SectorMultiSelect({ options, selected, onToggle, onClear }) {
   const [open, setOpen] = useState(false)
@@ -130,6 +139,16 @@ export default function IntelPage() {
   // Search input: local state (instant visual feedback) + URL (debounced, shareable)
   const [search, setSearch] = useState(searchParams.get(P.search) || '')
   const debouncedSearch = searchParams.get(P.search) || ''
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(50)
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 900)
+  const pageContentRef = useRef(null)
+
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 900)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   // Helper: update one param, preserve the rest, remove param when empty
   const setParam = useCallback((key, val) => {
@@ -180,7 +199,54 @@ export default function IntelPage() {
     search: debouncedSearch, college, year, cycle, sector: sectors_selected, program, iiftFilter,
   }), [records, debouncedSearch, college, year, cycle, sectorRaw, program, iiftFilter])
 
+  // ── Cross-source rescue for an empty result ──────────────────────────────
+  // "No records match" is a dead end for the question this page exists to
+  // answer: a company we have never had intel on, but where we do have
+  // contacts or alumni, was previously unreachable from here — and that is
+  // exactly the case of asking "do we know anyone at X" about somewhere new.
+  //
+  // Gated on a COMMITTED query of 3+ characters that found nothing, so the
+  // 31k-document load only ever happens when the user has typed a real query
+  // and the cheap path has already failed. debouncedSearch (the URL value) is
+  // used rather than `search` so this does not fire mid-keystroke.
+  //
+  // Declared AFTER `filtered` on purpose: it reads filtered.length, and a
+  // const is not hoisted, so referencing it earlier is a TDZ throw.
+  const rescueEnabled = debouncedSearch.trim().length >= 3 && filtered.length === 0
+  const { index: rescueIndex, loading: rescueLoading } = useCompanyLinks({
+    enabled: rescueEnabled,
+    intelRecords: records,
+  })
+  const rescue = useMemo(
+    () => (rescueIndex ? lookupCompany(rescueIndex, debouncedSearch.trim()) : null),
+    [rescueIndex, debouncedSearch],
+  )
+
   const companies = useMemo(() => aggregateByCompany(filtered), [filtered])
+  const tableGroups = useMemo(() => groupByCompany(filtered), [filtered])
+  const totalAtIift = useMemo(() => companies.filter(c => c._iiftStatus === 'at_iift').length, [companies])
+  const totalGap = companies.length - totalAtIift
+  const totalItems = viewMode === VIEW.TABLE ? tableGroups.length : companies.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+  const visibleItems = useMemo(
+    () => pageItems(viewMode === VIEW.TABLE ? tableGroups : companies, page, pageSize),
+    [viewMode, tableGroups, companies, page, pageSize],
+  )
+
+  useEffect(() => { setPage(1) }, [filtered, viewMode])
+  useEffect(() => {
+    setPage(current => current > totalPages ? totalPages : current)
+  }, [totalPages])
+
+  const goToPage = (nextPage) => {
+    setPage(Math.max(1, Math.min(totalPages, nextPage)))
+    pageContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+  const changePageSize = (nextPageSize) => {
+    setPageSize(nextPageSize)
+    setPage(1)
+    pageContentRef.current?.scrollTo({ top: 0, behavior: 'auto' })
+  }
 
   // Memoize total company count across ALL records (not filtered) — used in summary bar
   const allCompaniesCount = useMemo(() => aggregateByCompany(records).length, [records])
@@ -354,7 +420,7 @@ export default function IntelPage() {
       </div>
 
       {/* Main content */}
-      <div className="page-content" style={{ flex: 1, overflow: 'auto', padding: viewMode === VIEW.TABLE ? 0 : '20px 24px' }}>
+      <div ref={pageContentRef} className="page-content" style={{ flex: 1, overflow: 'auto', padding: viewMode === VIEW.TABLE ? 0 : '20px 24px' }}>
         {loading ? (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
             <Spinner />
@@ -362,26 +428,62 @@ export default function IntelPage() {
         ) : records.length === 0 ? (
           <EmptyState canUpload={canUpload} onUpload={() => setUploadOpen(true)} onAdd={() => setEditRecord({})} canWrite={canWrite} />
         ) : filtered.length === 0 ? (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 240 }}>
-            <div style={{ textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 240, padding: '20px 24px' }}>
+            <div style={{ textAlign: 'center', color: 'var(--text-3)', fontSize: 13, maxWidth: 440 }}>
               No records match the current filters.
               <br />
               <button onClick={clearFilters} style={{ marginTop: 8, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--accent)', fontSize: 13, fontWeight: 600 }}>
                 Clear all filters
               </button>
+              {rescueEnabled && (
+                <CrossSourceRescue
+                  loading={rescueLoading}
+                  rescue={rescue}
+                  query={debouncedSearch.trim()}
+                  onOpen={(name, openTab) => setSelectedRecord({
+                    _id: null, _synthetic: true, _openTab: openTab,
+                    recruiterName: name, sector: '', poc: {},
+                  })}
+                />
+              )}
             </div>
           </div>
         ) : viewMode === VIEW.TABLE ? (
           <IntelTable
-            key={filtered.length}
-            records={filtered}
+            records={visibleItems.flatMap(group => group.records)}
             onRowClick={setSelectedRecord}
             contextMenu={handleContextMenu}
           />
         ) : viewMode === VIEW.CARDS ? (
-          <CardsView companies={companies} onCardClick={r => setSelectedRecord(r.appearances[0])} />
+          <CardsView companies={visibleItems} onCardClick={r => setSelectedRecord(r.appearances[0])} />
         ) : (
-          <BenchmarkView companies={companies} onCardClick={r => setSelectedRecord(r.appearances[0])} />
+          <BenchmarkView
+            companies={visibleItems}
+            totalAtIift={totalAtIift}
+            totalGap={totalGap}
+            onCardClick={r => setSelectedRecord(r.appearances[0])}
+          />
+        )}
+
+        {!loading && filtered.length > 0 && (
+          <div style={{
+            position: 'sticky', bottom: 0, zIndex: 3, flexShrink: 0,
+            margin: viewMode === VIEW.TABLE ? '0' : '0 -24px -20px',
+          }}>
+            <Pager
+              page={page}
+              totalPages={totalPages}
+              totalRows={totalItems}
+              pageSize={pageSize}
+              pageList={pageList(page, totalPages)}
+              onPage={goToPage}
+              onPageSize={changePageSize}
+              pageSizes={INTEL_PAGE_SIZES}
+              narrow={narrow}
+              itemLabel="companies"
+              pageSizeLabel="Companies"
+            />
+          </div>
         )}
       </div>
 
@@ -408,6 +510,10 @@ export default function IntelPage() {
       {/* Drawers & Modals */}
       {selectedRecord && (
         <CompanyDrawer
+          /* Remount per company: the drawer picks its initial tab from the
+             record (synthetic ones open on Alumni/Contacts) and holds an
+             unsaved POC draft, neither of which should carry over. */
+          key={selectedRecord._id || `synthetic-${selectedRecord.recruiterName}`}
           record={selectedRecord}
           allRecords={records}
           iiftStudents={students}
@@ -445,7 +551,7 @@ function CardsView({ companies, onCardClick }) {
       {grouped.map(([sector, comps]) => (
         <div key={sector}>
           <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-3)', marginBottom: 10 }}>
-            {sector} <span style={{ fontWeight: 400, color: 'var(--text-3)' }}>({comps.length})</span>
+            {sector} <span style={{ fontWeight: 400, color: 'var(--text-3)' }}>({comps.length} shown)</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
             {comps.map(c => (
@@ -507,7 +613,7 @@ function CompanyCard({ company, onClick }) {
   )
 }
 
-function BenchmarkView({ companies, onCardClick }) {
+function BenchmarkView({ companies, totalAtIift, totalGap, onCardClick }) {
   const atIift = companies.filter(c => c._iiftStatus === 'at_iift')
   const gap    = companies.filter(c => c._iiftStatus === 'gap')
 
@@ -515,7 +621,8 @@ function BenchmarkView({ companies, onCardClick }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
       <BenchmarkColumn
         title="At IIFT"
-        count={atIift.length}
+        count={totalAtIift}
+        shown={atIift.length}
         color="green"
         description="Placed at IIFT in the last 2 years"
         companies={atIift}
@@ -523,7 +630,8 @@ function BenchmarkView({ companies, onCardClick }) {
       />
       <BenchmarkColumn
         title="IIFT Gap"
-        count={gap.length}
+        count={totalGap}
+        shown={gap.length}
         color="amber"
         description="At peer colleges but not IIFT recently"
         companies={gap}
@@ -533,7 +641,7 @@ function BenchmarkView({ companies, onCardClick }) {
   )
 }
 
-function BenchmarkColumn({ title, count, color, description, companies, onCardClick }) {
+function BenchmarkColumn({ title, count, shown, color, description, companies, onCardClick }) {
   return (
     <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
       <div style={{
@@ -543,6 +651,7 @@ function BenchmarkColumn({ title, count, color, description, companies, onCardCl
       }}>
         <span style={{ fontWeight: 700, fontSize: 14, color: `var(--${color}-text)` }}>{title}</span>
         <Badge color={color}>{count}</Badge>
+        <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{shown} shown</span>
         <span style={{ fontSize: 11, color: 'var(--text-3)', marginLeft: 2 }}>{description}</span>
       </div>
       <div style={{ maxHeight: 600, overflowY: 'auto' }}>
@@ -570,6 +679,70 @@ function BenchmarkColumn({ title, count, color, description, companies, onCardCl
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Shown under "no records match" when the user typed a real company name.
+ * Answers the question the empty result could not: we hold no intel, but here
+ * is who we already know there.
+ */
+function CrossSourceRescue({ loading, rescue, query, onOpen }) {
+  if (loading) {
+    return (
+      <div style={{ marginTop: 18, display: 'flex', justifyContent: 'center' }}>
+        <Spinner />
+      </div>
+    )
+  }
+
+  const contacts = rescue?.counts?.contacts || 0
+  const alumni = rescue?.counts?.alumni || 0
+  if (!rescue || (contacts === 0 && alumni === 0)) return null
+
+  // Only groups that actually carry a contact or an alum — an intel-only group
+  // cannot be here anyway (intel returned nothing), but this keeps the list
+  // honest if that ever changes.
+  const groups = rescue.groups.filter(g => g.contacts.length > 0 || g.alumni.length > 0)
+  const parts = [
+    contacts ? `${contacts} contact${contacts === 1 ? '' : 's'}` : null,
+    alumni ? `${alumni} alum${alumni === 1 ? '' : 'ni'}` : null,
+  ].filter(Boolean)
+
+  return (
+    <div style={{
+      marginTop: 22, paddingTop: 18, borderTop: '1px solid var(--border)', textAlign: 'left',
+    }}>
+      <div style={{ fontSize: 13, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' }}>
+        No intel records, but we have {parts.join(' and ')} at companies matching “{query}”.
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
+        {groups.map(g => (
+          <button
+            key={`${g.tier}-${g.name}`}
+            onClick={() => onOpen(g.name, g.alumni.length >= g.contacts.length ? 'alumni' : 'contacts')}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+              border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface)',
+              padding: '8px 10px', cursor: 'pointer', textAlign: 'left',
+              fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text)',
+            }}
+          >
+            <span style={{ fontWeight: 600 }}>{g.name}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>
+              {[
+                g.contacts.length ? `${g.contacts.length} contact${g.contacts.length === 1 ? '' : 's'}` : null,
+                g.alumni.length ? `${g.alumni.length} alum${g.alumni.length === 1 ? '' : 'ni'}` : null,
+              ].filter(Boolean).join(' · ')}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 10, lineHeight: 1.5 }}>
+        Matched by company name, not a verified company ID. Names come from
+        different reports and may refer to different entities.
       </div>
     </div>
   )

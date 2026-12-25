@@ -86,9 +86,17 @@ async function fetchAlumni(uid) {
   return inflight
 }
 
-export function useAlumniDirectory() {
-  const [alumni, setAlumni] = useState(() => cache.rows || [])
-  const [loading, setLoading] = useState(() => !cache.rows)
+/**
+ * @param enabled  false suppresses the fetch entirely. The directory is 22k+
+ *   documents, so a page that only *might* need it (the Intel drawer's Alumni
+ *   tab) must be able to mount this hook without paying for the read until the
+ *   user actually asks.
+ */
+export function useAlumniDirectory({ enabled = true } = {}) {
+  const [alumni, setAlumni] = useState(() => (enabled || cache.rows ? cache.rows || [] : []))
+  // Never report "loading" for a fetch we are not going to make — a disabled
+  // consumer that renders a spinner on `loading` would spin forever.
+  const [loading, setLoading] = useState(() => enabled && !cache.rows)
   const [error, setError] = useState('')
 
   const load = useCallback(async (uid, { force = false } = {}) => {
@@ -105,6 +113,14 @@ export function useAlumniDirectory() {
   }, [])
 
   useEffect(() => {
+    // DELIBERATE DIVERGENCE from firestoreCache.js (:94, :190), which does
+    // `setRows([])` when disabled. Here that would be wrong: the cache is
+    // module-level and shared, so an AlumBasePage already showing 22k rows
+    // would flash empty the moment some *other* component mounted this hook
+    // disabled and cleared its own copy. A disabled consumer simply does not
+    // trigger a fetch; if the cache is already warm it may read it for free.
+    if (!enabled) { setLoading(false); return undefined }
+
     // Re-render this hook whenever the shared cache changes, so a refresh in
     // one mounted component reaches the others.
     const onChange = () => setAlumni(cache.rows || [])
@@ -114,7 +130,7 @@ export function useAlumniDirectory() {
       load(u.uid)
     })
     return () => { subscribers.delete(onChange); unsubAuth() }
-  }, [load])
+  }, [load, enabled])
 
   const reload = useCallback(
     () => load(auth.currentUser?.uid || null, { force: true }),

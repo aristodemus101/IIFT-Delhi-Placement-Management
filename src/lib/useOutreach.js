@@ -16,8 +16,10 @@ import { useLiveCollection } from './firestoreCache'
 const CONTACTS_SORT = (a, b) =>
   (b.enrichedAt?.toMillis?.() || 0) - (a.enrichedAt?.toMillis?.() || 0)
 
-export function useOutreachContacts() {
-  const { rows, loading } = useLiveCollection('outreachContacts', { sort: CONTACTS_SORT })
+// `enabled: false` mounts the hook without opening the listener, for callers
+// (the Intel drawer) that only need contacts once the user asks for them.
+export function useOutreachContacts({ enabled = true } = {}) {
+  const { rows, loading } = useLiveCollection('outreachContacts', { sort: CONTACTS_SORT, enabled })
   return { contacts: rows, loading }
 }
 

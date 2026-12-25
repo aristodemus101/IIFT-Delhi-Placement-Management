@@ -1,0 +1,164 @@
+import React, { useState, useId } from 'react'
+import { Badge } from '../../components/UI'
+import { ChevronRight, ChevronDown } from 'lucide-react'
+import { tierLabel } from '../../lib/companyMatch'
+
+/**
+ * Alumni at a matched company. PURELY PRESENTATIONAL — props only.
+ *
+ * SECURITY: this file must never import useAlumContact, reference the
+ * /alumni/{id}/contact/{doc} subcollection, or render an alum's phone or
+ * email. Those live behind the alum.contacts scope, which TPO and
+ * faculty_incharge do NOT hold, and this tab renders on the Intel page which
+ * both roles can open. Rows are names only. Reachability is shown from the
+ * booleans already on the alum doc (hasPhone / hasEmail, alumni.js:269-271) as
+ * plain text labels — never a value, never a tappable affordance.
+ */
+
+const ROW_CAP = 50
+
+export default function CompanyAlumniTab({ groups = [], count = 0 }) {
+  const strong = groups.filter(g => g.tier === 'exact' || g.tier === 'high')
+  const weak = groups.filter(g => g.tier === 'weak')
+
+  if (count === 0) {
+    return (
+      <div style={{ textAlign: 'center', color: 'var(--text-3)', padding: '40px 0', fontSize: 13 }}>
+        No alumni on record at this company.
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <MatchHeader
+        count={count}
+        companies={groups.length}
+        noun={count === 1 ? 'alum' : 'alumni'}
+      />
+      {strong.map(g => (
+        <MatchGroup key={`${g.tier}-${g.name}`} group={g}>
+          <AlumniRows rows={g.alumni} />
+        </MatchGroup>
+      ))}
+      <WeakGroups groups={weak} render={g => <AlumniRows rows={g.alumni} />} />
+    </div>
+  )
+}
+
+function AlumniRows({ rows = [] }) {
+  const shown = rows.slice(0, ROW_CAP)
+  const hidden = rows.length - shown.length
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {shown.map((a, i) => (
+        <div
+          key={a.id || `${a.name}-${i}`}
+          style={{
+            border: '1px solid var(--border)', borderRadius: 8,
+            padding: '8px 10px', background: 'var(--surface2)',
+          }}
+        >
+          <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>
+            {a.name || '—'}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
+            {a.role || 'Role not on record'}
+            {a.batch ? (
+              <>
+                {' · '}
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{a.batch}</span>
+              </>
+            ) : null}
+          </div>
+          {/* Reachability only — never the value itself. */}
+          {(a.hasPhone || a.hasEmail) && (
+            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>
+              {[a.hasPhone && 'Phone on file', a.hasEmail && 'Email on file']
+                .filter(Boolean).join(' · ')}
+            </div>
+          )}
+        </div>
+      ))}
+      {hidden > 0 && (
+        <div style={{ fontSize: 12, color: 'var(--text-3)', paddingLeft: 2, fontVariantNumeric: 'tabular-nums' }}>
+          {hidden} more
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Shared match-presentation pieces ─────────────────────────────────────────
+// Kept in this file and imported by CompanyContactsTab: two consumers do not
+// justify a third module, and both tabs must stay visually identical.
+
+export function MatchHeader({ count, companies, noun }) {
+  return (
+    <div>
+      <div style={{ fontSize: 13, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' }}>
+        {count} {noun} at {companies} matching compan{companies === 1 ? 'y' : 'ies'}
+      </div>
+      {/* Always visible, never a tooltip, never dismissible: the match is a
+          guess and the user must be able to see that while reading the rows. */}
+      <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4, lineHeight: 1.5 }}>
+        Matched by company name, not a verified company ID. Names come from
+        different reports and may refer to different entities.
+      </div>
+    </div>
+  )
+}
+
+export function MatchGroup({ group, children }) {
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>{group.name}</span>
+        {/* Colour is decoration; tierLabel carries the meaning in words. */}
+        <Badge color={group.tier === 'exact' ? 'green' : 'blue'}>{tierLabel(group.tier)}</Badge>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+export function WeakGroups({ groups = [], render }) {
+  const [open, setOpen] = useState(false)
+  const regionId = useId()
+
+  if (groups.length === 0) return null
+
+  const Chevron = open ? ChevronDown : ChevronRight
+
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        aria-controls={regionId}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 5,
+          border: 'none', background: 'none', cursor: 'pointer', padding: '4px 0',
+          fontSize: 12, fontWeight: 600, color: 'var(--text-2)',
+          fontFamily: 'var(--font-sans)',
+        }}
+      >
+        <Chevron size={13} aria-hidden="true" />
+        {groups.length} more possible match{groups.length === 1 ? '' : 'es'}
+      </button>
+      {open && (
+        <div
+          id={regionId}
+          role="region"
+          aria-label="Possible matches"
+          style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 10 }}
+        >
+          {groups.map(g => (
+            <MatchGroup key={`weak-${g.name}`} group={g}>{render(g)}</MatchGroup>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

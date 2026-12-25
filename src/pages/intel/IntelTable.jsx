@@ -37,7 +37,9 @@ function normalise(s) {
   return (s || '').trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
-function groupByCompany(records) {
+// Exported so IntelPage can reuse the same grouping for its cross-source
+// rescue list — the two must agree on how records collapse into companies.
+export function groupByCompany(records) {
   const map = new Map()
   for (const r of records) {
     // Group by normalised recruiterName so that records with the same display
