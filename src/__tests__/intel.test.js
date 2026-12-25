@@ -974,4 +974,20 @@ describe('Edge cases', () => {
     // Both should produce the same key since we convert to String() in dedupKey
     expect(dedupKey(asNumber)).toBe(dedupKey(asString))
   })
+
+  it('fuzzyMatch behaviour is unchanged', () => {
+    // REGRESSION PIN. fuzzyMatch drives the IIFT benchmark (`_iiftStatus` in
+    // useIntel.js): every intel record is labelled 'at_iift' or 'gap' by this
+    // function, so a change here silently rewrites the headline "IIFT Gap"
+    // signal across the whole Intel page.
+    //
+    // It is known to be loose — it matches on any shared >=4-char token, so
+    // 'Bandhan Bank' matches 'ICICI Bank'. That looseness is NOT to be fixed
+    // here. The safe matcher for NEW cross-source work (intel x outreach
+    // contacts x alumni) is src/lib/companyMatch.js, which is tier-based and
+    // was validated against live production data. Add matching logic there;
+    // leave fuzzyMatch alone.
+    expect(fuzzyMatch('Boston Consulting Group', 'BCG')).toBe(false)
+    expect(fuzzyMatch('Deloitte Consulting', 'Deloitte')).toBe(true)
+  })
 })
