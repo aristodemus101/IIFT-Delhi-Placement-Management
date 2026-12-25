@@ -81,10 +81,22 @@ export default function OutreachPage() {
   // Who has phone reveals outstanding today. /roles is already readable to any
   // signed-in user (firestore.rules), and it is what turns a uid into a name.
   const { roles } = useRoles()
+  // Header budget chip: collapsed by default, expands the per-person panel.
+  const [revealsOpen, setRevealsOpen] = useState(false)
+
   const phoneToday = useMemo(
     () => tallyPhoneRevealsToday(usage?.phoneByUserDay?.[todayKeyIST()], roles, { perUserCap: DAILY_PHONE_PER_USER }),
-    [usage, roles]
+    [usage, roles],
   )
+
+  // One place for the budget colour, so the header chip and the expanded
+  // panel can never disagree about how urgent the number is.
+  const budgetTone = useMemo(() => {
+    const sev = budgetSeverity(phonesRemaining, DAILY_PHONE_BUDGET)
+    if (sev === 'critical') return { bg: 'var(--red-bg)', text: 'var(--red-text)', border: 'var(--red)' }
+    if (sev === 'warn') return { bg: 'var(--amber-bg)', text: 'var(--amber-text)', border: 'var(--amber)' }
+    return { bg: 'var(--surface2)', text: 'var(--text-2)', border: 'var(--border)' }
+  }, [phonesRemaining])
 
   const filteredContacts = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -223,6 +235,29 @@ export default function OutreachPage() {
         subtitle="Enrich LinkedIn profiles into contact details via Apollo"
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {/* Account budget lives in the header rather than its own band.
+                It is one number people glance at, and as a full-width sticky
+                card it cost ~72px above every contact on the page. Clicking
+                opens the per-person breakdown. */}
+            <button
+              type="button"
+              onClick={() => setRevealsOpen(o => !o)}
+              aria-expanded={revealsOpen}
+              title="Who has requested phone reveals today"
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                height: 24, padding: '0 9px', borderRadius: 999,
+                border: `1px solid ${budgetTone.border}`, background: budgetTone.bg,
+                color: budgetTone.text, cursor: 'pointer',
+                fontFamily: 'inherit', fontSize: 11, fontWeight: 600,
+              }}
+            >
+              <Phone size={11} aria-hidden="true" />
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {phonesCommittedToday}/{DAILY_PHONE_BUDGET}
+              </span>
+              reveals today
+            </button>
             <Badge color="blue">{contacts.length} contacts</Badge>
             <Btn size="sm" variant="ghost" onClick={exportContacts} disabled={!contacts.length} title={contacts.length ? 'Export all contacts to Excel' : 'No contacts to export'}>
               <Download size={13} /> Export Excel
@@ -237,24 +272,19 @@ export default function OutreachPage() {
         </div>
       )}
 
-      {/* Who has phone reveals outstanding today.
-          STICKY, not merely first-in-the-scroller. Placed inline it was only
-          visible on the Primary SPOC tab: that view has a handful of rows, but
-          All contacts renders 30 cards a page, so the card scrolled out of
-          sight immediately and looked like it rendered conditionally. It is a
-          budget readout — it has to be reachable from any tab, at any scroll
-          position. Collapsed it is one row, so the cost is ~56px. */}
-      <div style={{
-        position: 'sticky', top: 0, zIndex: 5,
-        padding: '12px 24px 0', background: 'var(--bg)',
-        flexShrink: 0,
-      }}>
-        <PhoneRevealsToday
-          tally={phoneToday}
-          committed={phonesCommittedToday}
-          remaining={phonesRemaining}
-        />
-      </div>
+      {/* Expanded only on demand from the header chip. The band this used to
+          occupy was ~72px on every page view, for a number most people only
+          check when something is wrong. */}
+      {revealsOpen && (
+        <div style={{ padding: '10px 24px 0', flexShrink: 0 }}>
+          <PhoneRevealsToday
+            tally={phoneToday}
+            committed={phonesCommittedToday}
+            remaining={phonesRemaining}
+            defaultOpen
+          />
+        </div>
+      )}
 
       <div ref={listRef} style={{ flex: 1, overflow: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
         {/* Input panel */}
@@ -306,11 +336,15 @@ export default function OutreachPage() {
               </>
             ) : (
               <>
-                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Paste LinkedIn profile URLs</div>
+                {/* No heading: the placeholder already says what goes here,
+                    and the mode pill above is labelled "Paste URLs". The label
+                    cost 27px of the ~557px that sat above the first contact
+                    card. aria-label keeps it announced. */}
                 <textarea
                   value={urlText}
                   onChange={e => setUrlText(e.target.value)}
-                  rows={5}
+                  aria-label="Paste LinkedIn profile URLs"
+                  rows={3}
                   placeholder={'https://www.linkedin.com/in/jane-doe\nhttps://www.linkedin.com/in/john-smith\n… (one per line, or comma/space separated)'}
                   style={{
                     width: '100%', padding: '10px 12px', borderRadius: 'var(--radius-sm)',
@@ -348,7 +382,7 @@ export default function OutreachPage() {
               </label>
               {/* The one control this allowance governs, so it lives here. */}
               <Badge color={myPhonesRemaining > 5 ? 'green' : myPhonesRemaining > 0 ? 'amber' : 'red'}>
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{myPhonesRemaining}/{DAILY_PHONE_PER_USER}</span> your phone reveals left today
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{myPhonesRemaining}/{DAILY_PHONE_PER_USER}</span>{' '}reveals left
               </Badge>
               <div style={{ marginLeft: 'auto' }}>
                 <Btn variant="primary" disabled={uniqueCount === 0 || busy} onClick={() => setConfirmOpen(true)}>
@@ -654,7 +688,7 @@ export default function OutreachPage() {
  * whole apollo_enrich audit log, and this page already carries a very large
  * contacts listener.
  */
-function PhoneRevealsToday({ tally, committed, remaining }) {
+function PhoneRevealsToday({ tally, committed, remaining, defaultOpen = false }) {
   const { rows, peopleCount, atCapCount } = tally
   const severity = budgetSeverity(remaining, DAILY_PHONE_BUDGET)
   const budgetColor = severity === 'critical' ? 'var(--red-text)'
@@ -665,7 +699,7 @@ function PhoneRevealsToday({ tally, committed, remaining }) {
     <CollapsibleCard
       icon={Phone}
       title="Phone reveals today"
-      defaultOpen={false}
+      defaultOpen={defaultOpen}
       changedCount={atCapCount}
       badgeLabel="at cap"
       badgeColor="red"
