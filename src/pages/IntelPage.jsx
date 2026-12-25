@@ -311,6 +311,17 @@ export default function IntelPage() {
     const all = groupByCompany(filtered)
     return (knownOnly || spocOnly) ? all.filter(g => linkFilter(g.recruiterName)) : all
   }, [filtered, knownOnly, spocOnly, linkFilter])
+  // How many companies each sector holds across the WHOLE filtered set, not
+  // just the current page. Cards view groups by sector but only ever receives
+  // the 50 companies on this page, so "BFSI (6 shown)" used to mean "6 of the
+  // first 50 alphabetically" — which read as "BFSI has 6 companies" and is
+  // wildly wrong (there are 1,112 companies over 23 pages).
+  const sectorTotals = useMemo(() => {
+    const map = {}
+    companies.forEach(c => { const k = c.sector || 'Other'; map[k] = (map[k] || 0) + 1 })
+    return map
+  }, [companies])
+
   const totalAtIift = useMemo(() => companies.filter(c => c._iiftStatus === 'at_iift').length, [companies])
   const totalGap = companies.length - totalAtIift
   const totalItems = viewMode === VIEW.TABLE ? tableGroups.length : companies.length
@@ -611,7 +622,12 @@ export default function IntelPage() {
             linkCounts={linkLoading ? null : linkCounts}
           />
         ) : viewMode === VIEW.CARDS ? (
-          <CardsView companies={visibleItems} onCardClick={r => setSelectedRecord(r.appearances[0])} />
+          <CardsView
+            companies={visibleItems}
+            sectorTotals={sectorTotals}
+            onSector={sec => setParam(P.sector, sec)}
+            onCardClick={r => setSelectedRecord(r.appearances[0])}
+          />
         ) : (
           <BenchmarkView
             companies={visibleItems}
@@ -692,7 +708,7 @@ export default function IntelPage() {
 
 // ── Sub-views ─────────────────────────────────────────────────────────────────
 
-function CardsView({ companies, onCardClick }) {
+function CardsView({ companies, sectorTotals = null, onSector = null, onCardClick }) {
   const grouped = useMemo(() => {
     const map = {}
     companies.forEach(c => {
@@ -707,9 +723,34 @@ function CardsView({ companies, onCardClick }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {grouped.map(([sector, comps]) => (
         <div key={sector}>
-          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-3)', marginBottom: 10 }}>
-            {sector} <span style={{ fontWeight: 400, color: 'var(--text-3)' }}>({comps.length} shown)</span>
-          </div>
+          {/* The heading is the way OUT of a truncated sector: this view is
+              grouped by sector but paginated alphabetically across all 1,112
+              companies, so a sector is almost always cut off mid-list.
+              Clicking it filters to that sector, which is what someone who
+              reads "6 of 212 on this page" actually wants next. */}
+          <button
+            type="button"
+            onClick={() => onSector && onSector(sector)}
+            disabled={!onSector}
+            title={onSector ? `Show only ${sector}` : undefined}
+            style={{
+              display: 'block', width: '100%', textAlign: 'left',
+              border: 'none', background: 'none', padding: 0,
+              cursor: onSector ? 'pointer' : 'default', fontFamily: 'inherit',
+              fontSize: 11, fontWeight: 700, textTransform: 'uppercase',
+              letterSpacing: '0.07em', color: 'var(--text-3)', marginBottom: 10,
+            }}
+          >
+            {sector}{' '}
+            <span style={{ fontWeight: 400, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>
+              {/* Say what is actually true: how many of this sector's companies
+                  are on this page, out of how many there are. A bare
+                  "(6 shown)" reads as "this sector has 6". */}
+              {sectorTotals && sectorTotals[sector] > comps.length
+                ? `${comps.length} of ${sectorTotals[sector]} on this page`
+                : `${comps.length}`}
+            </span>
+          </button>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
             {comps.map(c => (
               <CompanyCard key={c._key} company={c} onClick={() => onCardClick(c)} />
