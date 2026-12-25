@@ -13,7 +13,7 @@ import { useCompanyLinks } from '../lib/useCompanyLinks'
 import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI'
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
-  AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw, Users,
+  AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw, Users, Star,
 } from 'lucide-react'
 import IntelTable, { groupByCompany, sectorColor } from './intel/IntelTable'
 import CompanyLogo from './intel/CompanyLogo'
@@ -164,7 +164,11 @@ export default function IntelPage() {
   // Narrows to companies where we have at least one contact or alum. Only
   // meaningful once the index is loaded, so it implies showLinks.
   const knownOnly  = searchParams.get(P.links) === 'known'
-  const linksOn    = showLinks || knownOnly
+  // Narrows further: companies where a primary SPOC has been marked on the
+  // Outreach page. That is the strongest signal on this page — not just
+  // "someone is in the directory" but "this is the person we deal with".
+  const spocOnly   = searchParams.get(P.links) === 'spoc'
+  const linksOn    = showLinks || knownOnly || spocOnly
 
   // Search input: local state (instant visual feedback) + URL (debounced, shareable)
   const [search, setSearch] = useState(searchParams.get(P.search) || '')
@@ -266,8 +270,14 @@ export default function IntelPage() {
   const linkCounts = useMemo(() => {
     if (!linksOn || !linkIndex) return null
     return name => {
-      const { counts } = lookupCompany(linkIndex, name)
-      return { contacts: counts.contacts, alumni: counts.alumni }
+      const { counts, groups } = lookupCompany(linkIndex, name)
+      // Whether a primary SPOC has been marked at this company. The groups
+      // already carry the contact records, so this costs one pass over the
+      // handful of contacts matched for this row — no extra read, no new
+      // field. It answers "is there a named person we deal with here" from
+      // the list, which previously meant opening every company in turn.
+      const hasSpoc = groups.some(g => g.contacts.some(c => c.isPrimarySpoc))
+      return { contacts: counts.contacts, alumni: counts.alumni, hasSpoc }
     }
   }, [linksOn, linkIndex])
 
@@ -280,14 +290,27 @@ export default function IntelPage() {
     return contacts > 0 || alumni > 0
   }, [linkCounts])
 
+  const hasPrimarySpoc = useCallback(name => {
+    if (!linkCounts) return true
+    return linkCounts(name).hasSpoc
+  }, [linkCounts])
+
+  // One predicate for both narrowing modes, so the two list builders below
+  // cannot drift apart.
+  const linkFilter = useCallback(name => {
+    if (spocOnly) return hasPrimarySpoc(name)
+    if (knownOnly) return knowsSomeone(name)
+    return true
+  }, [spocOnly, knownOnly, hasPrimarySpoc, knowsSomeone])
+
   const companies = useMemo(() => {
     const all = aggregateByCompany(filtered)
-    return knownOnly ? all.filter(c => knowsSomeone(c.recruiterName)) : all
-  }, [filtered, knownOnly, knowsSomeone])
+    return (knownOnly || spocOnly) ? all.filter(c => linkFilter(c.recruiterName)) : all
+  }, [filtered, knownOnly, spocOnly, linkFilter])
   const tableGroups = useMemo(() => {
     const all = groupByCompany(filtered)
-    return knownOnly ? all.filter(g => knowsSomeone(g.recruiterName)) : all
-  }, [filtered, knownOnly, knowsSomeone])
+    return (knownOnly || spocOnly) ? all.filter(g => linkFilter(g.recruiterName)) : all
+  }, [filtered, knownOnly, spocOnly, linkFilter])
   const totalAtIift = useMemo(() => companies.filter(c => c._iiftStatus === 'at_iift').length, [companies])
   const totalGap = companies.length - totalAtIift
   const totalItems = viewMode === VIEW.TABLE ? tableGroups.length : companies.length
@@ -499,6 +522,26 @@ export default function IntelPage() {
               }}
             >
               We know someone here
+            </button>
+          )}
+          {linksOn && !linkLoading && (
+            <button
+              type="button"
+              onClick={() => setLinksMode(spocOnly ? '1' : 'spoc')}
+              aria-pressed={spocOnly}
+              title="Show only companies with a primary SPOC marked on the Outreach page"
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                height: 30, padding: '0 10px', fontSize: 13,
+                border: `1px solid ${spocOnly ? 'var(--amber)' : 'var(--border)'}`,
+                borderRadius: 8,
+                background: spocOnly ? 'var(--amber-bg)' : 'var(--surface2)',
+                color: spocOnly ? 'var(--amber-text)' : 'var(--text-2)',
+                cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
+              }}
+            >
+              <Star size={12} aria-hidden="true" fill={spocOnly ? 'currentColor' : 'none'} />
+              Has a primary SPOC
             </button>
           )}
         </div>

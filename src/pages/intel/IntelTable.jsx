@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Badge } from '../../components/UI'
-import { ChevronDown, ChevronRight, MoreVertical } from 'lucide-react'
+import { ChevronDown, ChevronRight, MoreVertical, Star } from 'lucide-react'
 import CompanyLogo from './CompanyLogo'
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -77,25 +77,35 @@ export function groupByCompany(records) {
 //
 // A zero side is omitted rather than shown as "0 contacts": absence of a
 // contact is not information worth a word. Both zero renders nothing at all.
-function KnownPill({ contacts, alumni }) {
+function KnownPill({ contacts, alumni, hasSpoc }) {
   if (!contacts && !alumni) return null
   const parts = []
   if (contacts) parts.push(`${contacts} contact${contacts === 1 ? '' : 's'}`)
   if (alumni) parts.push(`${alumni} alum${alumni === 1 ? '' : 'ni'}`)
 
+  // A marked primary SPOC is the strongest thing this row can say: not merely
+  // "someone is in the directory" but "this is the person we deal with here".
+  // It takes the amber treatment used for SPOCs on the Outreach page so the
+  // two surfaces read as one system.
   return (
     <span
-      title={`We have ${parts.join(' and ')} at this company`}
+      title={hasSpoc
+        ? `Primary SPOC marked · we have ${parts.join(' and ')} at this company`
+        : `We have ${parts.join(' and ')} at this company`}
       style={{
+        display: 'inline-flex', alignItems: 'center', gap: 3,
         fontSize: 10.5, fontWeight: 600,
-        color: 'var(--accent-dark)',
-        background: 'var(--accent-bg)',
-        border: '1px solid var(--accent)',
+        color: hasSpoc ? 'var(--amber-text)' : 'var(--accent-dark)',
+        background: hasSpoc ? 'var(--amber-bg)' : 'var(--accent-bg)',
+        border: `1px solid ${hasSpoc ? 'var(--amber)' : 'var(--accent)'}`,
         borderRadius: 10, padding: '1px 7px',
         fontVariantNumeric: 'tabular-nums',
         whiteSpace: 'nowrap', flexShrink: 0,
       }}
     >
+      {/* Colour is never the only carrier: the star has an aria-label and the
+          title spells the state out. */}
+      {hasSpoc ? <Star size={10} aria-label="Primary SPOC marked" fill="currentColor" /> : null}
       {parts.join(' · ')}
     </span>
   )
@@ -238,7 +248,7 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
                       }}>
                         {group.records.length}
                       </span>
-                      {counts && <KnownPill contacts={counts.contacts} alumni={counts.alumni} />}
+                      {counts && <KnownPill contacts={counts.contacts} alumni={counts.alumni} hasSpoc={counts.hasSpoc} />}
                     </div>
                   </td>
                   {/* Sector spans college + year columns */}
