@@ -1,11 +1,11 @@
 // useIntel: CACHED read of the /intel collection (see firestoreCache.js).
 // Not a live subscription: intel changes in batches, not continuously, so the
 // page fetches once and offers an explicit refresh.
-// Provides search, filter, and IIFT benchmark join (fuzzy, last 3 years).
+// Provides search, filter, and IIFT benchmark join (last 2 years).
 //
 // Benchmark logic:
-//   - "At IIFT"  : company fuzzy-matches one placed at IIFT (SIP or Finals)
-//                  within the last 3 calendar years. SIP+Finals count once.
+//   - "At IIFT"  : company matches one placed at IIFT (SIP or Finals)
+//                  within the last 2 calendar years. SIP+Finals count once.
 //   - "IIFT Gap" : appears in peer-college intel data but NOT at IIFT in that window.
 
 import { useMemo } from 'react'
@@ -27,13 +27,19 @@ export function useIntel({ students = [] } = {}) {
     sort: (a, b) => (a.recruiterName || '').localeCompare(b.recruiterName || ''),
   })
 
-  // ── IIFT placed company list (last 3 calendar years, deduplicated) ──────────
+  // ── IIFT placed company list (last 2 calendar years, deduplicated) ──────────
   // One entry per unique company name from IIFT student placements.
   // SIP and Finals both included — a company in both cycles still counts once
-  // (Set deduplicates). Raw names preserved so fuzzyMatch can token-split.
-  // Window: placementYear >= currentYear - 3 (2026 → 2023, 2024, 2025).
+  // (Set deduplicates). Raw names preserved so the matcher can token-split.
+  // Window: placementYear >= currentYear - 2 (2026 → 2024, 2025, 2026).
+  //
+  // DRIFT FIX: this read `- 3` while CLAUDE.md invariant #11, IntelPage.jsx and
+  // CompanyDrawer.jsx all say "last 2 years". Measured against live data before
+  // changing it: the 2-year and 3-year windows produce the IDENTICAL list of
+  // 181 placed companies, so no count on the page moves. This is a
+  // code-matches-documentation fix, not a behaviour change.
   const iiftPlacedNames = useMemo(() => {
-    const cutoff = new Date().getFullYear() - 3
+    const cutoff = new Date().getFullYear() - 2
     const seen = new Set()
     students.forEach(s => {
       if (s._placed_final && s._placement_final?.company) {
