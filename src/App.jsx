@@ -1,4 +1,5 @@
 import React, { lazy, Suspense } from 'react'
+import ErrorBoundary from './components/ErrorBoundary'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './lib/AuthContext'
 import { PendingChangesProvider } from './lib/PendingChangesContext'
@@ -29,6 +30,7 @@ const IntelPage      = lazy(() => import('./pages/IntelPage'))
 const OutreachPage   = lazy(() => import('./pages/OutreachPage'))
 const AlumBasePage   = lazy(() => import('./pages/AlumBasePage'))
 const AboutPage      = lazy(() => import('./pages/AboutPage'))
+const NotFoundPage   = lazy(() => import('./pages/NotFoundPage'))
 
 // Full-screen centered spinner used during auth resolution and lazy page loads
 function FullSpinner() {
@@ -134,6 +136,10 @@ function AppRoutes() {
         <Route path="approvals"     element={<PageGate page="approvals"><Suspense fallback={<FullSpinner />}><ApprovalsPage /></Suspense></PageGate>} />
         <Route path="admin"         element={<PageGate page="admin"><Suspense fallback={<FullSpinner />}><AdminPage /></Suspense></PageGate>} />
         <Route path="about"         element={<PageGate page="about"><Suspense fallback={<FullSpinner />}><AboutPage /></Suspense></PageGate>} />
+        {/* Catch-all. Without it a mistyped or stale URL rendered an empty
+            Outlet: the shell and nav appeared, the content area was blank, and
+            nothing said why. */}
+        <Route path="*"             element={<Suspense fallback={<FullSpinner />}><NotFoundPage /></Suspense>} />
       </Route>
     </Routes>
   )
@@ -142,11 +148,17 @@ function AppRoutes() {
 export default function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
-      </AuthProvider>
+      {/* Outermost so a throw anywhere below — including in AuthProvider or
+          a provider's first render — produces a readable screen instead of a
+          blank page. Inside ThemeProvider so the fallback still gets the
+          design tokens and respects dark mode. */}
+      <ErrorBoundary>
+        <AuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </AuthProvider>
+      </ErrorBoundary>
     </ThemeProvider>
   )
 }
