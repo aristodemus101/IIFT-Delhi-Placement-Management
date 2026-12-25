@@ -11,6 +11,8 @@ import { exportToExcel } from '../lib/csv'
 import { groupByCompany, contactsToExportRows, pageWindow, tallyPhoneRevealsToday, budgetSeverity } from '../lib/outreachStats'
 import CollapsibleCard from '../components/CollapsibleCard'
 import { useRoles } from '../lib/useRoles'
+import { useCompanyOwners } from '../lib/useCompanyOwner'
+import { OwnerChip, OwnerPanel } from '../components/CompanyOwner'
 
 // Mirrors of the server-side caps, for display only. The server is
 // authoritative (functions/apolloLimits.js) — these just let the UI stop
@@ -83,6 +85,18 @@ export default function OutreachPage() {
   const { roles } = useRoles()
   // Header budget chip: collapsed by default, expands the per-person panel.
   const [revealsOpen, setRevealsOpen] = useState(false)
+  // Which company's ownership panel is open. Separate from expandedCompany so
+  // assigning does not force the contact list open underneath it.
+  const [ownerFor_, setOwnerFor] = useState(null)
+  const { owners } = useCompanyOwners()
+  // Who a company can be handed to: the committee roles that can actually act
+  // on it. TPO and Faculty see ownership but are not assignable owners.
+  const assignablePeople = useMemo(() => (roles || [])
+    .filter(r => r.active !== false
+      && ['admin', 'committee', 'convener', 'treasurer', 'assistant_convener'].includes(r.role))
+    .map(r => ({ uid: r.uid, email: r.email, displayName: r.displayName }))
+    .sort((a, b) => String(a.displayName || a.email || '').localeCompare(String(b.displayName || b.email || ''))),
+    [roles])
 
   const phoneToday = useMemo(
     () => tallyPhoneRevealsToday(usage?.phoneByUserDay?.[todayKeyIST()], roles, { perUserCap: DAILY_PHONE_PER_USER }),
@@ -623,8 +637,26 @@ export default function OutreachPage() {
                       {open ? <ChevronDown size={15} style={{ flexShrink: 0, color: 'var(--text-3)' }} /> : <ChevronRight size={15} style={{ flexShrink: 0, color: 'var(--text-3)' }} />}
                       <Building2 size={14} style={{ flexShrink: 0, color: 'var(--text-3)' }} />
                       <span style={{ flex: 1, fontSize: 13.5, fontWeight: 600, color: 'var(--text)' }}>{g.company}</span>
+                      {/* Who owns the relationship. Visible to every role;
+                          only the committee can change it. */}
+                      <OwnerChip
+                        owners={owners}
+                        company={g.company}
+                        canAssign={canEnrich}
+                        onOpen={() => setOwnerFor(ownerFor_ === g.company ? null : g.company)}
+                      />
                       <Badge color="blue">{g.count}</Badge>
                     </button>
+                    {ownerFor_ === g.company && (
+                      <div style={{ borderTop: '1px solid var(--border)', padding: 12, background: 'var(--surface2)' }}>
+                        <OwnerPanel
+                          company={g.company}
+                          owners={owners}
+                          people={assignablePeople}
+                          onClose={() => setOwnerFor(null)}
+                        />
+                      </div>
+                    )}
                     {open && (
                       <div style={{ borderTop: '1px solid var(--border)', padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))', gap: 14, background: 'var(--surface2)' }}>
                         {g.contacts.map(c => (

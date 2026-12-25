@@ -7,6 +7,9 @@ import CompanyLogo from './CompanyLogo'
 import { fuzzyMatch } from '../../lib/intel'
 import { matchTier, lookupCompany } from '../../lib/companyMatch'
 import { useCompanyLinks } from '../../lib/useCompanyLinks'
+import { useCompanyOwners } from '../../lib/useCompanyOwner'
+import { OwnerChip, OwnerPanel } from '../../components/CompanyOwner'
+import { useRoles } from '../../lib/useRoles'
 import CompanyContactsTab from './CompanyContactsTab'
 import CompanyAlumniTab from './CompanyAlumniTab'
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
@@ -52,6 +55,18 @@ export default function CompanyDrawer({ record, allRecords, iiftStudents, onClos
   // A synthetic record carries no intel fields, so Overview would be a blank
   // page. It exists precisely because the user asked who we know at this
   // company — open on the answer instead.
+  const [ownerOpen, setOwnerOpen] = useState(false)
+  const { owners } = useCompanyOwners()
+  const { roles } = useRoles()
+  // Only committee roles can hold a company; TPO and Faculty can see the
+  // owner but are not candidates for it.
+  const assignablePeople = useMemo(() => (roles || [])
+    .filter(r => r.active !== false
+      && ['admin', 'committee', 'convener', 'treasurer', 'assistant_convener'].includes(r.role))
+    .map(r => ({ uid: r.uid, email: r.email, displayName: r.displayName }))
+    .sort((a, b) => String(a.displayName || a.email || '').localeCompare(String(b.displayName || b.email || ''))),
+    [roles])
+
   const [tab, setTab] = useState(() => (
     record?._synthetic ? (record._openTab || 'alumni') : 'overview'
   ))
@@ -180,7 +195,25 @@ export default function CompanyDrawer({ record, allRecords, iiftStudents, onClos
                 </Badge>
               )}
               {record.placementCycle && <Badge color={CYCLE_COLOR[record.placementCycle] || 'gray'}>{record.placementCycle}</Badge>}
+              {/* Same ownership record as the Outreach by-company view — one
+                  source of truth, shown wherever the company appears. */}
+              <OwnerChip
+                owners={owners}
+                company={record.recruiterName}
+                canAssign={canWrite}
+                onOpen={() => setOwnerOpen(o => !o)}
+              />
             </div>
+            {ownerOpen ? (
+              <div style={{ marginTop: 8 }}>
+                <OwnerPanel
+                  company={record.recruiterName}
+                  owners={owners}
+                  people={assignablePeople}
+                  onClose={() => setOwnerOpen(false)}
+                />
+              </div>
+            ) : null}
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             {/* A synthetic record has no intel doc behind it, so there is
