@@ -38,7 +38,7 @@ export default function CompanyContactsTab({ groups = [], count = 0 }) {
           <ContactRows rows={g.contacts} />
         </MatchGroup>
       ))}
-      <WeakGroups groups={weak} render={g => <ContactRows rows={g.contacts} />} />
+      <WeakGroups groups={weak} strongCount={strong.length} render={g => <ContactRows rows={g.contacts} />} />
     </div>
   )
 }

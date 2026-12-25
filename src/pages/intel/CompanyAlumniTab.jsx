@@ -41,7 +41,7 @@ export default function CompanyAlumniTab({ groups = [], count = 0 }) {
           <AlumniRows rows={g.alumni} />
         </MatchGroup>
       ))}
-      <WeakGroups groups={weak} render={g => <AlumniRows rows={g.alumni} />} />
+      <WeakGroups groups={weak} strongCount={strong.length} render={g => <AlumniRows rows={g.alumni} />} />
     </div>
   )
 }
@@ -123,8 +123,17 @@ export function MatchGroup({ group, children }) {
   )
 }
 
-export function WeakGroups({ groups = [], render }) {
-  const [open, setOpen] = useState(false)
+export function WeakGroups({ groups = [], strongCount = 0, render }) {
+  // Open by default when the weak bucket is effectively the whole answer.
+  //
+  // A single-token query like "Deloitte" demotes every sub-brand (Deloitte USI,
+  // Monitor Deloitte, Deloitte Consulting) to 'weak', because one token
+  // genuinely is a weaker signal — "Apollo" matching Apollo Tyres AND Apollo
+  // Hospitals is the case the demotion exists for. But collapsing 17 of 18
+  // results behind a disclosure hides the answer rather than qualifying it.
+  // When there is little or nothing above the fold, show the matches and let
+  // the per-row "Possible match" badge carry the uncertainty.
+  const [open, setOpen] = useState(() => strongCount === 0 && groups.length > 0)
   const regionId = useId()
 
   if (groups.length === 0) return null
