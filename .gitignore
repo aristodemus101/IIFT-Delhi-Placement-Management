@@ -25,3 +25,7 @@ Placement_Status*.xlsx
 sip-combined-*.json
 # Pre-import snapshot of 2028 placement records (rollback data, contains PII).
 sip-2028-backup.json
+
+# Finals import payload + pre-import snapshot (student PII).
+finals-combined-*.json
+finals-2027-backup.json
