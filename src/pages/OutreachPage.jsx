@@ -237,15 +237,26 @@ export default function OutreachPage() {
         </div>
       )}
 
-      <div ref={listRef} style={{ flex: 1, overflow: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
-        {/* Who has phone reveals outstanding today. Closed by default and
-            inside the scroll area, so opening it pushes nothing above it. */}
+      {/* Who has phone reveals outstanding today.
+          STICKY, not merely first-in-the-scroller. Placed inline it was only
+          visible on the Primary SPOC tab: that view has a handful of rows, but
+          All contacts renders 30 cards a page, so the card scrolled out of
+          sight immediately and looked like it rendered conditionally. It is a
+          budget readout — it has to be reachable from any tab, at any scroll
+          position. Collapsed it is one row, so the cost is ~56px. */}
+      <div style={{
+        position: 'sticky', top: 0, zIndex: 5,
+        padding: '12px 24px 0', background: 'var(--bg)',
+        flexShrink: 0,
+      }}>
         <PhoneRevealsToday
           tally={phoneToday}
           committed={phonesCommittedToday}
           remaining={phonesRemaining}
         />
+      </div>
 
+      <div ref={listRef} style={{ flex: 1, overflow: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
         {/* Input panel */}
         {canEnrich && (
           <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface)', padding: 16 }}>
@@ -680,10 +691,14 @@ function PhoneRevealsToday({ tally, committed, remaining }) {
           {rows.map(r => (
             <div
               key={r.uid}
+              className="reveal-row"
               style={{
                 display: 'grid', gridTemplateColumns: 'minmax(0,1.6fr) 70px minmax(60px,1fr) 80px',
                 alignItems: 'center', gap: 10,
                 padding: '7px 0', borderBottom: '1px solid var(--border)',
+                // The bar column is dropped under 560px — see index.css. It is
+                // decorative (the count sits beside it), and on a phone the
+                // name needs that width far more than a progress bar does.
               }}
             >
               <span
@@ -699,7 +714,7 @@ function PhoneRevealsToday({ tally, committed, remaining }) {
                 {r.count}<span style={{ color: 'var(--text-3)' }}>/{DAILY_PHONE_PER_USER}</span>
               </span>
               {/* Decorative: the same numbers are in the cell to its left. */}
-              <span aria-hidden="true" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'var(--surface2)' }}>
+              <span aria-hidden="true" className="reveal-bar" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'var(--surface2)' }}>
                 <span style={{
                   width: `${Math.min(100, (r.count / peak) * 100)}%`,
                   background: r.atCap ? 'var(--red-text)' : r.nearCap ? 'var(--amber)' : 'var(--accent)',

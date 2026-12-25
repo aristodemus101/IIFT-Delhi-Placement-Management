@@ -415,3 +415,17 @@ button:not(:disabled):active {
     display: inline !important;
   }
 }
+
+/* ── Phone-reveals panel (Outreach) ──────────────────────────────────────── */
+/* The row packs name / count / bar / flag onto one line. Under 560px that
+   squeezes the name — the only part that identifies the person — so the bar
+   column is dropped. It is decorative and marked aria-hidden; the same figure
+   sits in the cell beside it, so nothing is lost. */
+@media (max-width: 560px) {
+  .reveal-row {
+    grid-template-columns: minmax(0, 1fr) 62px 72px !important;
+  }
+  .reveal-bar {
+    display: none !important;
+  }
+}
