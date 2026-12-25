@@ -205,6 +205,28 @@ Each GitHub Release is tied to a specific commit SHA. To roll back production:
 
 ---
 
+## Backups
+
+Production Firestore has a **managed daily backup schedule**, 49-day
+retention, created 2026-12-25. It is server-side: no Cloud Function, no cron,
+nothing in this repo that can silently stop running.
+
+```bash
+npx firebase firestore:backups:schedules:list --project production
+npx firebase firestore:backups:list --project production
+```
+
+**Restore procedure, what is NOT covered, and the per-term restore drill are
+in [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md).** Read it before you
+need it: a restore creates a NEW database and never overwrites the live one,
+which is what makes the drill safe to run.
+
+Not in the backup: Cloud Storage (the sealed alumni workbook), Secret Manager,
+and **Firebase Auth users** — losing those uids would orphan every
+`roles/{uid}` doc.
+
+---
+
 ## Firebase Projects
 
 | Environment | Project ID | Used when |
