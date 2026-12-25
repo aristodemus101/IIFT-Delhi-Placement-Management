@@ -19,7 +19,7 @@ import { mergeInvitedMembers, shallowEqual, isInvitedRow } from '../lib/teamRost
 import TeamAccessSection from './admin/TeamAccessSection'
 import PageAccessSection from './admin/PageAccessSection'
 import FieldVisibilitySection from './admin/FieldVisibilitySection'
-import CollapsibleCard from './admin/CollapsibleCard'
+import CollapsibleCard from '../components/CollapsibleCard'
 import { usePermissions } from '../lib/usePermissions'
 import {
   ShieldCheck, User, AlertTriangle, Sheet, RefreshCw, ExternalLink, CheckCircle,

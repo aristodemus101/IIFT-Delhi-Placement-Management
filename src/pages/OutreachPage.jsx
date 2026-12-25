@@ -8,7 +8,9 @@ import {
 } from '../lib/useOutreach'
 import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users, Star, Bookmark } from 'lucide-react'
 import { exportToExcel } from '../lib/csv'
-import { groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow } from '../lib/outreachStats'
+import { groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow, tallyPhoneRevealsToday, budgetSeverity } from '../lib/outreachStats'
+import CollapsibleCard from '../components/CollapsibleCard'
+import { useRoles } from '../lib/useRoles'
 
 // Mirrors of the server-side caps, for display only. The server is
 // authoritative (functions/apolloLimits.js) — these just let the UI stop
@@ -74,6 +76,14 @@ export default function OutreachPage() {
   const effectiveRemaining = Math.min(phonesRemaining, myPhonesRemaining)
 
   const worstCaseCredits = uniqueCount + (wantPhone ? Math.min(uniqueCount, effectiveRemaining) * 8 : 0)
+
+  // Who has phone reveals outstanding today. /roles is already readable to any
+  // signed-in user (firestore.rules), and it is what turns a uid into a name.
+  const { roles } = useRoles()
+  const phoneToday = useMemo(
+    () => tallyPhoneRevealsToday(usage?.phoneByUserDay?.[todayKeyIST()], roles, { perUserCap: DAILY_PHONE_PER_USER }),
+    [usage, roles]
+  )
 
   const filteredContacts = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -208,25 +218,18 @@ export default function OutreachPage() {
         .outreach-page-fade { animation: outreachPageFade 0.18s ease-out }
         @media (prefers-reduced-motion: reduce) { .outreach-page-fade { animation: none } }
       `}</style>
-      <PageHeader title="Outreach" subtitle="Enrich LinkedIn profiles into contact details via Apollo" />
-
-      {/* Usage tracker */}
-      <div style={{ padding: '10px 24px', display: 'flex', gap: 8, borderBottom: '1px solid var(--border)', background: 'var(--surface2)', flexWrap: 'wrap', alignItems: 'center' }}>
-        <Badge color="blue">{contacts.length} contacts</Badge>
-        <Badge color="gray">{usage?.emailCreditsLifetime || 0} email credits (lifetime)</Badge>
-        <Badge color="gray">{usage?.phoneCreditsLifetime || 0} phone credits (lifetime)</Badge>
-        <Badge color={myPhonesRemaining > 5 ? 'green' : myPhonesRemaining > 0 ? 'amber' : 'red'}>
-          {myPhonesRemaining}/{DAILY_PHONE_PER_USER} your phone reveals left today
-        </Badge>
-        <Badge color={phonesRemaining > 50 ? 'gray' : phonesRemaining > 0 ? 'amber' : 'red'}>
-          {phonesRemaining}/{DAILY_PHONE_BUDGET} left account-wide
-        </Badge>
-        <div style={{ marginLeft: 'auto' }}>
-          <Btn size="sm" variant="ghost" onClick={exportContacts} disabled={!contacts.length} title={contacts.length ? 'Export all contacts to Excel' : 'No contacts to export'}>
-            <Download size={13} /> Export Excel
-          </Btn>
-        </div>
-      </div>
+      <PageHeader
+        title="Outreach"
+        subtitle="Enrich LinkedIn profiles into contact details via Apollo"
+        actions={
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Badge color="blue">{contacts.length} contacts</Badge>
+            <Btn size="sm" variant="ghost" onClick={exportContacts} disabled={!contacts.length} title={contacts.length ? 'Export all contacts to Excel' : 'No contacts to export'}>
+              <Download size={13} /> Export Excel
+            </Btn>
+          </div>
+        }
+      />
 
       {!canEnrich && (
         <div style={{ margin: '12px 24px 0', padding: '9px 14px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 13, color: 'var(--text-2)' }}>
@@ -235,6 +238,14 @@ export default function OutreachPage() {
       )}
 
       <div ref={listRef} style={{ flex: 1, overflow: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
+        {/* Who has phone reveals outstanding today. Closed by default and
+            inside the scroll area, so opening it pushes nothing above it. */}
+        <PhoneRevealsToday
+          tally={phoneToday}
+          committed={phonesCommittedToday}
+          remaining={phonesRemaining}
+        />
+
         {/* Input panel */}
         {canEnrich && (
           <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface)', padding: 16 }}>
@@ -321,6 +332,10 @@ export default function OutreachPage() {
                 Also reveal phone numbers (8 credits each, arrives async)
                 {phonesRemaining === 0 && <span style={{ color: 'var(--red-text)', fontSize: 11 }}>— daily budget reached</span>}
               </label>
+              {/* The one control this allowance governs, so it lives here. */}
+              <Badge color={myPhonesRemaining > 5 ? 'green' : myPhonesRemaining > 0 ? 'amber' : 'red'}>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{myPhonesRemaining}/{DAILY_PHONE_PER_USER}</span> your phone reveals left today
+              </Badge>
               <div style={{ marginLeft: 'auto' }}>
                 <Btn variant="primary" disabled={uniqueCount === 0 || busy} onClick={() => setConfirmOpen(true)}>
                   <Sparkles size={13} /> {busy ? 'Fetching…' : mode === 'search' ? 'Fetch details for selected' : 'Enrich'}
@@ -635,6 +650,106 @@ export default function OutreachPage() {
         </div>
       </Modal>
     </div>
+  )
+}
+
+/**
+ * Phone reveals requested today, per person.
+ *
+ * phoneByUserDay holds reveals RESERVED and still outstanding — the server
+ * adds granted slots up front and decrements the unused ones once Apollo
+ * answers. So this is "requested", never "used"; delivered phones are counted
+ * separately as lifetime credits. Same wording as Analytics → Apollo usage.
+ *
+ * Phones only in this version: email spend would need a listener over the
+ * whole apollo_enrich audit log, and this page already carries a very large
+ * contacts listener.
+ */
+function PhoneRevealsToday({ tally, committed, remaining }) {
+  const { rows, peopleCount, atCapCount } = tally
+  const severity = budgetSeverity(remaining, DAILY_PHONE_BUDGET)
+  const budgetColor = severity === 'critical' ? 'var(--red-text)'
+    : severity === 'warn' ? 'var(--amber-text)' : 'var(--text-2)'
+  const peak = Math.max(DAILY_PHONE_PER_USER, ...rows.map(r => r.count))
+
+  return (
+    <CollapsibleCard
+      icon={Phone}
+      title="Phone reveals today"
+      defaultOpen={false}
+      changedCount={atCapCount}
+      badgeLabel="at cap"
+      badgeColor="red"
+      subtitle={
+        <span style={{ color: 'var(--text-2)' }}>
+          <strong style={{ color: 'var(--text)', fontWeight: 'var(--weight-semibold)', fontVariantNumeric: 'tabular-nums' }}>
+            {committed} / {DAILY_PHONE_BUDGET}
+          </strong>
+          {' '}phone reveals requested today{' · '}
+          <strong style={{ color: 'var(--text)', fontWeight: 'var(--weight-semibold)', fontVariantNumeric: 'tabular-nums' }}>
+            {peopleCount}
+          </strong>
+          {' '}{peopleCount === 1 ? 'person' : 'people'}
+        </span>
+      }
+    >
+      {rows.length === 0 ? (
+        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
+          No phone reveals requested today.
+        </div>
+      ) : (
+        <div>
+          {rows.map(r => (
+            <div
+              key={r.uid}
+              style={{
+                display: 'grid', gridTemplateColumns: 'minmax(0,1.6fr) 70px minmax(60px,1fr) 80px',
+                alignItems: 'center', gap: 10,
+                padding: '7px 0', borderBottom: '1px solid var(--border)',
+              }}
+            >
+              <span
+                title={r.name}
+                style={{
+                  fontSize: 'var(--text-sm)', color: 'var(--text)',
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                }}
+              >
+                {r.name}
+              </span>
+              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                {r.count}<span style={{ color: 'var(--text-3)' }}>/{DAILY_PHONE_PER_USER}</span>
+              </span>
+              {/* Decorative: the same numbers are in the cell to its left. */}
+              <span aria-hidden="true" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'var(--surface2)' }}>
+                <span style={{
+                  width: `${Math.min(100, (r.count / peak) * 100)}%`,
+                  background: r.atCap ? 'var(--red-text)' : r.nearCap ? 'var(--amber)' : 'var(--accent)',
+                }} />
+              </span>
+              <span style={{ fontSize: 'var(--text-xs)', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                {r.atCap
+                  ? <span style={{ color: 'var(--red-text)' }} title={`Reached the ${DAILY_PHONE_PER_USER}/day personal cap`}>at cap</span>
+                  : r.nearCap
+                    ? <span style={{ color: 'var(--amber-text)' }}>near cap</span>
+                    : <span style={{ color: 'var(--text-3)' }}>—</span>}
+              </span>
+            </div>
+          ))}
+
+          <div style={{ marginTop: 10, fontSize: 'var(--text-sm)', color: budgetColor, fontVariantNumeric: 'tabular-nums' }}>
+            {remaining} of {DAILY_PHONE_BUDGET} reveals left account-wide today
+            {severity === 'critical' ? ' — almost gone' : severity === 'warn' ? ' — running low' : ''}
+          </div>
+
+          <p style={{ margin: '8px 0 0', fontSize: 'var(--text-xs)', color: 'var(--text-3)', lineHeight: 1.5, maxWidth: 620 }}>
+            Phone reveals only — these are reveals requested today and not yet resolved, which is
+            what the daily cap counts. For per-person email and phone spend over time, see
+            Analytics → Apollo usage.
+          </p>
+        </div>
+      )}
+    </CollapsibleCard>
   )
 }
 

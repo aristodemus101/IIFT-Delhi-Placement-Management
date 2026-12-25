@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { Badge } from '../../components/UI'
+import { Badge } from './UI'
 
 /**
  * A settings block that is closed until someone wants it.
@@ -14,6 +14,7 @@ import { Badge } from '../../components/UI'
  */
 export default function CollapsibleCard({
   icon: Icon, title, subtitle, summary, changedCount = 0,
+  badgeLabel = 'changed', badgeColor = 'amber',
   defaultOpen = false, children,
 }) {
   const [open, setOpen] = useState(defaultOpen)
@@ -46,14 +47,17 @@ export default function CollapsibleCard({
           }}>
             {title}
           </span>
-          <span style={{ display: 'block', fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>
-            {/* Closed, this line is the only thing standing in for the table,
-                so it carries the count and any overrides. */}
+          {/* --text-2, not --text-3. Closed, this line is the only thing
+              standing in for the body, so it is load-bearing: it carries the
+              count and any overrides. --text-3 (#9ca3af) on --surface2
+              (#f4f6fb) is ~2.3:1, below the WCAG AA 4.5:1 floor for body text.
+              Reserve --text-3 for genuinely secondary copy. */}
+          <span style={{ display: 'block', fontSize: 'var(--text-sm)', color: 'var(--text-2)' }}>
             {open ? subtitle : (summary || subtitle)}
           </span>
         </span>
         {!open && changedCount > 0 ? (
-          <Badge color="amber">{changedCount} changed</Badge>
+          <Badge color={badgeColor}>{changedCount} {badgeLabel}</Badge>
         ) : null}
       </button>
 

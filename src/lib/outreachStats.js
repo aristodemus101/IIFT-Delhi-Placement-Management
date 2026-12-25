@@ -84,3 +84,56 @@ export function contactsToExportRows(contacts) {
     'Extracted At': fmtDate(c.enrichedAt),
   }))
 }
+
+// Per-person phone reveals RESERVED for today, from
+// config/apolloUsage.phoneByUserDay[<IST day>].
+//
+// These are reveals *requested* and still outstanding — not reveals used. The
+// reservation transaction in functions/index.js adds the granted slots up
+// front, then decrements the ones that went unused once Apollo answers. So:
+//   - label this "requested", never "used";
+//   - a uid can legitimately sit at 0 (every slot it reserved came back),
+//     and production really does carry `{"<uid>": 0}` entries. Dropping
+//     count <= 0 is what keeps those people out of a list titled "who has
+//     reveals pending today". Do not "simplify" this filter away.
+//
+// perUserCap / nearCapAt are parameters so the page owns the numbers
+// (DAILY_PHONE_PER_USER) and this file owns none of them.
+export function tallyPhoneRevealsToday(byUid, roles, { perUserCap = 25, nearCapAt = 20 } = {}) {
+  const empty = { rows: [], totalReveals: 0, peopleCount: 0, atCapCount: 0, nearCapCount: 0 }
+  if (!byUid || typeof byUid !== 'object') return empty
+
+  const roleList = Array.isArray(roles) ? roles : []
+  const byId = new Map(roleList.map(r => [r?.uid, r]))
+
+  const rows = []
+  for (const [uid, raw] of Object.entries(byUid)) {
+    const count = Number(raw) || 0
+    if (count <= 0) continue
+    const role = byId.get(uid)
+    const name = role?.displayName || role?.email || uid
+    const atCap = count >= perUserCap
+    const nearCap = !atCap && count >= nearCapAt
+    rows.push({ uid, name, count, atCap, nearCap })
+  }
+  rows.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+
+  return {
+    rows,
+    totalReveals: rows.reduce((s, r) => s + r.count, 0),
+    peopleCount: rows.length,
+    atCapCount: rows.filter(r => r.atCap).length,
+    nearCapCount: rows.filter(r => r.nearCap).length,
+  }
+}
+
+// How worried to look about the account-wide daily budget.
+// Boundary values land in the safer band: exactly 20% is 'ok', exactly 5% is
+// 'warn' — a threshold should not flip the moment it is touched.
+export function budgetSeverity(remaining, budget) {
+  if (!budget || budget <= 0) return 'ok'
+  const ratio = remaining / budget
+  if (ratio < 0.05) return 'critical'
+  if (ratio < 0.20) return 'warn'
+  return 'ok'
+}

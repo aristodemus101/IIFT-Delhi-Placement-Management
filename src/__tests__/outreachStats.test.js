@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow } from '../lib/outreachStats'
+import {
+  groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow,
+  tallyPhoneRevealsToday, budgetSeverity,
+} from '../lib/outreachStats'
 
 describe('pageWindow', () => {
   it('returns all pages when total fits within maxButtons', () => {
@@ -100,5 +103,102 @@ describe('contactsToExportRows', () => {
   it('leaves Extracted At empty when absent', () => {
     const rows = contactsToExportRows([{ name: 'X' }])
     expect(rows[0]['Extracted At']).toBe('')
+  })
+})
+
+describe('tallyPhoneRevealsToday', () => {
+  const roles = [
+    { uid: 'u1', displayName: 'Ranishka', email: 'ranishka_d27@iift.edu' },
+    { uid: 'u2', email: 'jatin_d27@iift.edu' },
+    { uid: 'u3', displayName: 'Arnav', email: 'arnav_d27@iift.edu' },
+  ]
+
+  it('returns an empty result for no reveals today', () => {
+    const zeroed = { rows: [], totalReveals: 0, peopleCount: 0, atCapCount: 0, nearCapCount: 0 }
+    expect(tallyPhoneRevealsToday(undefined, roles)).toEqual(zeroed)
+    expect(tallyPhoneRevealsToday(null, roles)).toEqual(zeroed)
+    expect(tallyPhoneRevealsToday({}, roles)).toEqual(zeroed)
+  })
+
+  it('maps a single uid to its display name and count', () => {
+    const t = tallyPhoneRevealsToday({ u1: 7 }, roles)
+    // displayName wins over email when both are on the role doc
+    expect(t.rows).toEqual([{ uid: 'u1', name: 'Ranishka', count: 7, atCap: false, nearCap: false }])
+    expect(t.totalReveals).toBe(7)
+    expect(t.peopleCount).toBe(1)
+    // and the email is the fallback when there is no displayName
+    expect(tallyPhoneRevealsToday({ u2: 3 }, roles).rows[0].name).toBe('jatin_d27@iift.edu')
+  })
+
+  it('flags a user at the per-person cap', () => {
+    const at = tallyPhoneRevealsToday({ u1: 25 }, roles, { perUserCap: 25 }).rows[0]
+    expect(at).toMatchObject({ count: 25, atCap: true, nearCap: false })
+    const over = tallyPhoneRevealsToday({ u1: 26 }, roles, { perUserCap: 25 }).rows[0]
+    expect(over).toMatchObject({ count: 26, atCap: true, nearCap: false })
+    expect(tallyPhoneRevealsToday({ u1: 25, u2: 26 }, roles, { perUserCap: 25 }).atCapCount).toBe(2)
+  })
+
+  it('flags a user near the cap but not at it', () => {
+    const near = tallyPhoneRevealsToday({ u1: 20 }, roles, { perUserCap: 25, nearCapAt: 20 }).rows[0]
+    expect(near).toMatchObject({ count: 20, atCap: false, nearCap: true })
+    const below = tallyPhoneRevealsToday({ u1: 19 }, roles, { perUserCap: 25, nearCapAt: 20 }).rows[0]
+    expect(below).toMatchObject({ count: 19, atCap: false, nearCap: false })
+    expect(tallyPhoneRevealsToday({ u1: 20 }, roles, { perUserCap: 25, nearCapAt: 20 }).nearCapCount).toBe(1)
+  })
+
+  it('sorts by count descending, then by name', () => {
+    const t = tallyPhoneRevealsToday({ u1: 4, u2: 9, u3: 4 }, roles)
+    expect(t.rows.map(r => r.name)).toEqual(['jatin_d27@iift.edu', 'Arnav', 'Ranishka'])
+  })
+
+  it('falls back to the uid when no role doc matches', () => {
+    expect(tallyPhoneRevealsToday({ ghostUid: 2 }, roles).rows[0].name).toBe('ghostUid')
+    expect(tallyPhoneRevealsToday({ u1: 2 }, []).rows[0].name).toBe('u1')
+    expect(tallyPhoneRevealsToday({ u1: 2 }, undefined).rows[0].name).toBe('u1')
+  })
+
+  it('ignores uids whose count is zero or negative', () => {
+    // The server adds granted slots up front and decrements the unused ones,
+    // so a uid can land on 0 (production carries literal {"<uid>": 0}).
+    // Someone with nothing outstanding is not "pending".
+    const t = tallyPhoneRevealsToday({ u1: 0, u2: -3, u3: 5 }, roles)
+    expect(t.rows.map(r => r.uid)).toEqual(['u3'])
+    expect(t.peopleCount).toBe(1)
+    expect(t.totalReveals).toBe(5)
+  })
+
+  it('counts people and totals consistently with the rows it returns', () => {
+    const t = tallyPhoneRevealsToday({ u1: 25, u2: 21, u3: 0, ghost: 4 }, roles, { perUserCap: 25, nearCapAt: 20 })
+    expect(t.peopleCount).toBe(t.rows.length)
+    expect(t.totalReveals).toBe(t.rows.reduce((s, r) => s + r.count, 0))
+    expect(t.atCapCount).toBe(t.rows.filter(r => r.atCap).length)
+    expect(t.nearCapCount).toBe(t.rows.filter(r => r.nearCap).length)
+    expect(t.peopleCount).toBe(3)
+    expect(t.totalReveals).toBe(50)
+  })
+})
+
+describe('budgetSeverity', () => {
+  it('treats exactly 20% remaining as ok, just under as warn', () => {
+    expect(budgetSeverity(100, 500)).toBe('ok')
+    expect(budgetSeverity(99, 500)).toBe('warn')
+  })
+
+  it('treats exactly 5% remaining as warn, just under as critical', () => {
+    expect(budgetSeverity(25, 500)).toBe('warn')
+    expect(budgetSeverity(24, 500)).toBe('critical')
+  })
+
+  it('is critical when nothing is left', () => {
+    expect(budgetSeverity(0, 500)).toBe('critical')
+  })
+
+  it('is ok when the whole budget is left', () => {
+    expect(budgetSeverity(500, 500)).toBe('ok')
+  })
+
+  it('does not divide by zero when there is no budget', () => {
+    expect(budgetSeverity(0, 0)).toBe('ok')
+    expect(budgetSeverity(10, 0)).toBe('ok')
   })
 })
