@@ -24,6 +24,20 @@
 
 export const RELEASES = [
   {
+    version: 'v1.2.8',
+    date: '2026-12-25',
+    title: 'Security, reliability and a faster Intel page',
+    kind: 'security',
+    notes: [
+      'Every known security advisory in the app\u2019s dependencies is now cleared \u2014 fourteen of them, seven rated high. This included the spreadsheet library that reads your import files and the router that handles every page you open.',
+      'The app now has automatic daily backups of all placement data, kept for seven weeks. There were none before.',
+      'If a page ever fails to load, you now get an explanation and a reload button instead of a blank white screen \u2014 and your data is never at risk when that happens. Mistyped links show a proper \u201cpage not found\u201d rather than an empty page.',
+      'The Intel page loads much faster and its company list no longer mislabels how many companies each sector has. Clicking a sector heading now filters to it.',
+      'Outreach reclaimed about a third of the space above the contact list, and the phone-reveal budget moved into the header where it is visible from any tab.',
+      'Companies where a primary SPOC is marked now stand out on the Intel list, with a filter to show only those.',
+    ],
+  },
+  {
     version: 'v1.2.0',
     date: '2026-12-25',
     title: 'See everyone you know at a company',

@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { ChevronDown, ChevronRight, Tag, ExternalLink } from 'lucide-react'
 import { Badge } from '../../components/UI'
-import { RELEASES, RELEASE_KINDS, formatReleaseDate } from '../../lib/releases'
+import { RELEASES, RELEASE_KINDS, formatReleaseDate, findRelease } from '../../lib/releases'
 
 const REPO = 'aristodemus101/IIFT-Delhi-Placement-Management'
 
@@ -30,6 +30,12 @@ export default function ReleaseHistory({ currentVersion }) {
   })
 
   const allOpen = RELEASES.every((r) => open.has(r.version))
+
+  // The notes are hand-written, so they can lag the deployed build — which
+  // showed as two different version numbers on one screen with no explanation
+  // ("v1.2.7 Latest" above a list topping out at v1.2.0). Say so instead of
+  // letting the reader reconcile it.
+  const runningIsListed = currentVersion === 'dev' || !!findRelease(currentVersion)
 
   return (
     <section
@@ -68,6 +74,17 @@ export default function ReleaseHistory({ currentVersion }) {
           {allOpen ? 'Collapse all' : 'Expand all'}
         </button>
       </header>
+
+      {!runningIsListed ? (
+        <p style={{
+          margin: 0, padding: '0 28px 12px', fontSize: 'var(--text-sm)',
+          color: 'var(--text-3)', lineHeight: 1.6,
+        }}>
+          You are running <strong style={{ color: 'var(--text-2)' }}>{currentVersion}</strong>.
+          Notes below cover notable releases up to {RELEASES[0]?.version}; smaller
+          fixes and deploys since then are not listed individually.
+        </p>
+      ) : null}
 
       <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {RELEASES.map((r, i) => {

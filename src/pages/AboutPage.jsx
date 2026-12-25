@@ -13,10 +13,13 @@ export default function AboutPage() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <PageHeader title="About" />
 
-      {/* 760px, not 600: the release notes are prose and the release rows carry
-          a version, title, two badges and a date on one line. At 600 the titles
-          were truncating with plenty of window left. */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 760 }}>
+      {/* The scroller is full width; the COLUMN inside it is capped and
+          centred. Capping the scroller itself (as this did) pinned everything
+          to the left edge and left half a wide monitor empty. 880px keeps
+          release prose near a readable measure while giving the release rows
+          — version, title, badge and date on one line — room not to truncate. */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '28px 32px' }}>
+        <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
 
         {/* App identity */}
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -41,8 +44,13 @@ export default function AboutPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <Tag size={13} color="var(--green-text)" />
               <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>{VERSION}</span>
-              {VERSION !== 'dev' && <Badge color="green">Latest</Badge>}
-              {VERSION === 'dev' && <Badge color="gray">Local build</Badge>}
+              {/* "Latest" used to be hardcoded, so it asserted something this
+                  page cannot actually know — the build has no way to ask
+                  GitHub what the newest tag is. It now says what IS true:
+                  this is the build you are running. */}
+              {VERSION === 'dev'
+                ? <Badge color="gray">Local build</Badge>
+                : <Badge color="green">Running now</Badge>}
             </div>
             {BUILD_DATE && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text-2)' }}>
@@ -79,6 +87,7 @@ export default function AboutPage() {
           </p>
         </div>
 
+        </div>
       </div>
     </div>
   )
