@@ -172,14 +172,13 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
             <th style={thStyle}>Role</th>
             <th style={thStyle}>Offers</th>
             <th style={thStyle}>Compensation</th>
-            <th style={thStyle}>IIFT</th>
             <th style={{ ...thStyle, width: 36 }}></th>
           </tr>
         </thead>
         <tbody>
           {groups.map(group => {
             const isExpanded = expandedKeys.has(group.key)
-            const status = IIFT_STATUS_CONFIG[group._iiftStatus] || IIFT_STATUS_CONFIG.gap
+            const isAtIift = group._iiftStatus === 'at_iift'
             const accentColor = sectorColor(group.sector)
             // Resolved per rendered row: only one page of groups is mounted,
             // and lookupCompany is sub-millisecond, so this is cheaper than
@@ -201,8 +200,19 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
                   onClick={() => onRowClick(group.records[0])}
                   title={`Open ${group.recruiterName}`}
                 >
-                  {/* Company cell */}
-                  <td style={{ padding: '9px 14px', whiteSpace: 'nowrap' }}>
+                  {/* Company cell. Carries the IIFT edge marker: the table
+                      used to spend a whole column on a pill that read "At
+                      IIFT" on every row above the fold (rows sort at_iift
+                      first), which is ~100px of width saying nothing where
+                      people actually look. The legend chips above the table
+                      show the same colour bar.
+                      The marker lives on this <td>, not the <tr>: a table row
+                      has no box of its own, so browsers paint box-shadow on
+                      it inconsistently. */}
+                  <td style={{
+                    padding: '9px 14px', whiteSpace: 'nowrap',
+                    borderLeft: `3px solid ${isAtIift ? 'var(--green)' : 'var(--amber)'}`,
+                  }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       {/* Chevron — expand/collapse only. Kept as its own button
                           so the two actions on this row are separable: the
@@ -238,6 +248,13 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
                         <CompanyLogo name={group.recruiterName} size={26} fallbackColor={accentColor} />
                         <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>
                           {group.recruiterName}
+                        </span>
+                        {/* The left edge marker is colour, and colour alone
+                            carries nothing for a screen reader or anyone who
+                            cannot distinguish green from amber. This says it
+                            in words, visually hidden. */}
+                        <span className="sr-only">
+                          {isAtIift ? 'Has recruited at IIFT' : 'Not recruited at IIFT'}
                         </span>
                       </button>
                       {/* Appearance count pill */}
@@ -277,10 +294,6 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
                   </td>
                   {/* Empty cells: cycle, program, role, offers, compensation */}
                   <td /><td /><td /><td /><td />
-                  {/* IIFT status */}
-                  <td style={{ padding: '9px 14px', whiteSpace: 'nowrap' }}>
-                    <Badge color={status.color}>{status.label}</Badge>
-                  </td>
                   <td />
                 </tr>
 

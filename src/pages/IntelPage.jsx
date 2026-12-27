@@ -480,12 +480,12 @@ export default function IntelPage() {
           />
           <SummaryChip
             icon={CheckCircle} color="green"
-            label="At IIFT" value={atIiftCount.toLocaleString()}
+            label="At IIFT" value={atIiftCount.toLocaleString()} edge
             active={iiftFilter === 'at_iift'} onClick={() => setIiftFilter(iiftFilter === 'at_iift' ? '' : 'at_iift')}
           />
           <SummaryChip
             icon={TrendingUp} color="amber"
-            label="IIFT Gap" value={gapCount.toLocaleString()}
+            label="IIFT Gap" value={gapCount.toLocaleString()} edge
             active={iiftFilter === 'gap'} onClick={() => setIiftFilter(iiftFilter === 'gap' ? '' : 'gap')}
           />
           <SummaryChip
@@ -1057,7 +1057,15 @@ function EmptyState({ canUpload, canWrite, onUpload, onAdd }) {
   )
 }
 
-function SummaryChip({ icon: Icon, color, label, value, active, onClick }) {
+/**
+ * `edge` marks this chip as the legend for the table's left edge marker: the
+ * same colour bar appears on every matching row. The table dropped its "IIFT"
+ * column — an identical green pill on every row above the fold, since rows
+ * sort at_iift first — in favour of that edge, so something has to say what
+ * the colour means. These chips were already the IIFT filter, so they are
+ * where a reader is most likely to connect the two.
+ */
+function SummaryChip({ icon: Icon, color, label, value, active, onClick, edge }) {
   return (
     <div
       onClick={onClick}
@@ -1068,7 +1076,11 @@ function SummaryChip({ icon: Icon, color, label, value, active, onClick }) {
         cursor: onClick ? 'pointer' : 'default',
         flexShrink: 0,
         transition: 'border-color 0.12s ease, background 0.12s ease',
+        // Mirrors the row marker exactly, so the chip reads as its key.
+        boxShadow: edge ? `inset 3px 0 0 0 var(--${color})` : undefined,
+        paddingLeft: edge ? 14 : undefined,
       }}
+      title={edge ? `Rows with a ${color === 'green' ? 'green' : 'amber'} left edge in the table` : undefined}
     >
       <Icon size={13} color={`var(--${color}-text, var(--text-3))`} />
       <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{label}</span>
