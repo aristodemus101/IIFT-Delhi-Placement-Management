@@ -127,7 +127,10 @@ export function Combobox({
   const matches = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const src = needle
-      ? options.filter((o) => String(o.value).toLowerCase().includes(needle))
+      // Match on what the user can SEE. An option may carry a separate label
+      // (uid as value, person's name as label) — searching the uid would
+      // make the box feel broken.
+      ? options.filter((o) => String(o.label ?? o.value).toLowerCase().includes(needle))
       : options
     return { shown: src.slice(0, limit), total: src.length }
   }, [options, q, limit])
@@ -151,6 +154,7 @@ export function Combobox({
   }
 
   const selected = options.find((o) => o.value === value)
+  const selectedLabel = selected ? (selected.label ?? selected.value) : null
 
   return (
     <div ref={boxRef} style={{ position: 'relative', width }}>
@@ -170,7 +174,7 @@ export function Combobox({
         }}
       >
         <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {selected ? selected.value : placeholder}
+          {selected ? selectedLabel : placeholder}
         </span>
         <ChevronDown size={13} aria-hidden="true" style={{ color: 'var(--text-3)', flexShrink: 0 }} />
       </button>
@@ -209,7 +213,7 @@ export function Combobox({
                 highlighted={i === active}
                 onClick={() => pick(o.value)}
                 onMouseEnter={() => setActive(i)}
-                label={o.value}
+                label={o.label ?? o.value}
                 count={formatCount ? o.count : null}
               />
             ))}

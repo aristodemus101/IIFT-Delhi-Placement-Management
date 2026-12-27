@@ -162,6 +162,28 @@ describe('Pager', () => {
     expect(screen.getByLabelText('Companies per page')).toBeTruthy()
   })
 
+  it('shows a separate label when an option carries one', () => {
+    // Ownership passes uid as the value and the person's name as the label,
+    // so the list must render the name, not the uid.
+    const opts = [{ value: 'uid-abc123', label: 'Khushi Sharda' }]
+    render(<Combobox value="uid-abc123" onChange={() => {}} options={opts} label="Owner" />)
+    expect(screen.getByText('Khushi Sharda')).toBeTruthy()
+    expect(screen.queryByText('uid-abc123')).toBeNull()
+  })
+
+  it('filters on the visible label, not the underlying value', () => {
+    // Searching a uid would make the box feel broken.
+    const opts = [
+      { value: 'uid-1', label: 'Khushi Sharda' },
+      { value: 'uid-2', label: 'Jatin Kumar' },
+    ]
+    render(<Combobox value="" onChange={() => {}} options={opts} label="Owner" />)
+    fireEvent.click(screen.getByRole('button'))
+    fireEvent.change(screen.getByLabelText('Filter Owner'), { target: { value: 'khu' } })
+    expect(screen.getByText('Khushi Sharda')).toBeTruthy()
+    expect(screen.queryByText('Jatin Kumar')).toBeNull()
+  })
+
   it('marks the current page for assistive tech', () => {
     render(<Pager {...base} />)
     expect(screen.getByLabelText('Page 5').getAttribute('aria-current')).toBe('page')

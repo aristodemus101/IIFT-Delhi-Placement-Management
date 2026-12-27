@@ -1,8 +1,25 @@
-import React, { useState, useId } from 'react'
+import React, { useState, useId, useMemo } from 'react'
 import { UserCheck, UserPlus, ChevronDown, ChevronRight, Clock } from 'lucide-react'
 import {
   useCompanyOwnerHistory, assignCompany, ownerFor,
 } from '../lib/useCompanyOwner'
+import { Combobox } from './AlumUI'
+
+/**
+ * Trim the cohort suffix off a stored display name.
+ * "BOBBA DEVISHWAR REDDY MBA IB DELHI 2026-28" -> "Bobba Devishwar Reddy".
+ * Most of the committee shares that suffix, so it is noise in a picker.
+ */
+const shortName = (name) => {
+  if (!name) return ''
+  const cut = String(name).replace(/\s+MBA\s+(IB|BA)\s+[A-Z]+\s+\d{4}-\d{2,4}\s*$/i, '').trim()
+  const base = cut || String(name).trim()
+  // Stored names are often shouted; title-case them so a list of twenty is
+  // readable.
+  return base === base.toUpperCase()
+    ? base.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase())
+    : base
+}
 
 const label = (email, uid) => {
   if (email) return String(email).split('@')[0]
@@ -69,6 +86,13 @@ export function OwnerPanel({ company, owners, people = [], onClose }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [showLog, setShowLog] = useState(false)
+  // Shorten the display name for the list: the stored names carry the whole
+  // "MBA IB DELHI 2026-28" suffix, which is identical across most of the
+  // committee and crowds out the part that distinguishes people.
+  const peopleOptions = useMemo(() => people.map(p => ({
+    value: p.uid,
+    label: shortName(p.displayName) || label(p.email, p.uid),
+  })), [people])
   const logId = useId()
 
   const assign = async (person) => {
@@ -119,43 +143,24 @@ export function OwnerPanel({ company, owners, people = [], onClose }) {
         }}
       />
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {people.map(p => {
-          const isOwner = owner?.ownerUid === p.uid
-          return (
-            <button
-              key={p.uid}
-              type="button"
-              disabled={busy}
-              onClick={() => assign(p)}
-              aria-pressed={isOwner}
-              style={{
-                padding: '5px 10px', borderRadius: 999, cursor: busy ? 'default' : 'pointer',
-                border: `1px solid ${isOwner ? 'var(--green-border)' : 'var(--border)'}`,
-                background: isOwner ? 'var(--green-bg)' : 'var(--surface2)',
-                color: isOwner ? 'var(--green-text)' : 'var(--text-2)',
-                fontSize: 'var(--text-sm)', fontWeight: isOwner ? 700 : 500,
-                fontFamily: 'inherit',
-              }}
-            >
-              {p.displayName || label(p.email, p.uid)}
-            </button>
-          )
-        })}
-        {owner ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => assign(null)}
-            style={{
-              padding: '5px 10px', borderRadius: 999, cursor: busy ? 'default' : 'pointer',
-              border: '1px dashed var(--border-strong)', background: 'transparent',
-              color: 'var(--text-3)', fontSize: 'var(--text-sm)', fontFamily: 'inherit',
-            }}
-          >
-            Unassign
-          </button>
-        ) : null}
+      {/* A searchable dropdown, not a wall of pills. The committee is 20+
+          people and their display names are full strings like "BOBBA
+          DEVISHWAR REDDY MBA IB DELHI 2026-28", so pills wrapped to a dozen
+          rows, pushed Unassign off the bottom of an unscrollable panel, and
+          offered no way to find a name except reading all of them.
+          Combobox already solves this — search, keyboard nav, a capped
+          scrolling list — and is the same control used on Alum Base. */}
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Combobox
+          value={owner?.ownerUid || ''}
+          onChange={uid => assign(people.find(p => p.uid === uid) || null)}
+          options={peopleOptions}
+          placeholder="Nobody — unassigned"
+          label="owner"
+          width={260}
+          formatCount={false}
+        />
+        {busy ? <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>Saving…</span> : null}
       </div>
 
       {err ? (
