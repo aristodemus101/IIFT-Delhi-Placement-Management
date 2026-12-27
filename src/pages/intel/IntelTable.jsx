@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Badge } from '../../components/UI'
-import { ChevronDown, ChevronRight, MoreVertical, Star } from 'lucide-react'
+import { ChevronDown, ChevronRight, MoreVertical, Star, UserCheck } from 'lucide-react'
 import CompanyLogo from './CompanyLogo'
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -113,7 +113,7 @@ function KnownPill({ contacts, alumni, hasSpoc }) {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function IntelTable({ records, onRowClick, contextMenu, linkCounts = null }) {
+export default function IntelTable({ records, onRowClick, contextMenu, linkCounts = null, ownerLabel = null }) {
   const groups = useMemo(() => groupByCompany(records), [records])
 
   // Which groups are expanded. Default: expand all when ≤ 10 groups, else collapse
@@ -185,6 +185,7 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
             // and lookupCompany is sub-millisecond, so this is cheaper than
             // precomputing every company in the collection.
             const counts = linkCounts ? linkCounts(group.recruiterName) : null
+            const owner = ownerLabel ? ownerLabel(group.recruiterName) : null
 
             return (
               <React.Fragment key={group.key}>
@@ -249,6 +250,23 @@ export default function IntelTable({ records, onRowClick, contextMenu, linkCount
                         {group.records.length}
                       </span>
                       {counts && <KnownPill contacts={counts.contacts} alumni={counts.alumni} hasSpoc={counts.hasSpoc} />}
+                      {/* Who owns the relationship. Shown always, not behind
+                          the links toggle — owner records are cheap. */}
+                      {owner ? (
+                        <span
+                          title={`Assigned to ${owner}`}
+                          style={{
+                            display: 'inline-flex', alignItems: 'center', gap: 3,
+                            fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap',
+                            color: 'var(--green-text)', background: 'var(--green-bg)',
+                            border: '1px solid var(--green-border)',
+                            borderRadius: 10, padding: '1px 7px', flexShrink: 0,
+                          }}
+                        >
+                          <UserCheck size={10} aria-hidden="true" />
+                          {owner}
+                        </span>
+                      ) : null}
                     </div>
                   </td>
                   {/* Sector spans college + year columns */}

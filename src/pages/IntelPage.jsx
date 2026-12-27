@@ -10,6 +10,7 @@ import { Pager } from '../components/AlumUI'
 import { softDeleteIntel } from '../lib/intel'
 import { lookupCompany } from '../lib/companyMatch'
 import { useCompanyLinks } from '../lib/useCompanyLinks'
+import { useCompanyOwners, ownerFor } from '../lib/useCompanyOwner'
 import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI'
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
@@ -130,7 +131,7 @@ function SectorMultiSelect({ options, selected, onToggle, onClear }) {
 }
 
 // Param names in the URL
-const P = { search: 'q', college: 'college', year: 'year', cycle: 'cycle', sector: 'sector', program: 'program', iift: 'iift', view: 'view', links: 'links' }
+const P = { search: 'q', college: 'college', year: 'year', cycle: 'cycle', sector: 'sector', program: 'program', iift: 'iift', view: 'view', links: 'links', owner: 'owner' }
 
 export default function IntelPage() {
   const { user, role } = useAuth()
@@ -169,6 +170,38 @@ export default function IntelPage() {
   // "someone is in the directory" but "this is the person we deal with".
   const spocOnly   = searchParams.get(P.links) === 'spoc'
   const linksOn    = showLinks || knownOnly || spocOnly
+
+  // Ownership is a SEPARATE axis from the links filter, not a fourth value of
+  // it: "companies I own where we also know someone" is a question worth
+  // asking, and folding it into `links` would make the two mutually
+  // exclusive. '' = all, 'me' = mine, 'none' = unassigned, or a uid.
+  const ownerParam = searchParams.get(P.owner) || ''
+  const { owners } = useCompanyOwners()
+  const setOwnerFilter = v => setParam(P.owner, v)
+
+  // The owner list comes from who ACTUALLY owns companies, not from the whole
+  // committee roster: a dropdown of twenty names where fifteen own nothing is
+  // mostly dead options. Counts come free from the same pass.
+  const ownerPeople = useMemo(() => {
+    const byUid = new Map()
+    owners.forEach(o => {
+      if (!o.ownerUid) return
+      const cur = byUid.get(o.ownerUid) || {
+        uid: o.ownerUid,
+        label: String(o.ownerEmail || o.ownerUid).split('@')[0],
+        count: 0,
+      }
+      cur.count += 1
+      byUid.set(o.ownerUid, cur)
+    })
+    return [...byUid.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+  }, [owners])
+
+  // How many companies the current filter is hiding, for the summary line.
+  const ownedCount = useMemo(
+    () => [...owners.values()].filter(o => o.ownerUid).length,
+    [owners],
+  )
 
   // Search input: local state (instant visual feedback) + URL (debounced, shareable)
   const [search, setSearch] = useState(searchParams.get(P.search) || '')
@@ -297,6 +330,17 @@ export default function IntelPage() {
 
   // One predicate for both narrowing modes, so the two list builders below
   // cannot drift apart.
+  // Owner lookup is always on: it is one small doc per assigned company, not
+  // the 31k-document links index, so it does not need the "Show who we know"
+  // gate. A row can show its owner without loading alumni or contacts.
+  const ownerMatches = useCallback(name => {
+    if (!ownerParam) return true
+    const o = ownerFor(owners, name)
+    if (ownerParam === 'none') return !o
+    if (ownerParam === 'me') return !!o && o.ownerUid === user?.uid
+    return !!o && o.ownerUid === ownerParam
+  }, [ownerParam, owners, user])
+
   const linkFilter = useCallback(name => {
     if (spocOnly) return hasPrimarySpoc(name)
     if (knownOnly) return knowsSomeone(name)
@@ -305,12 +349,14 @@ export default function IntelPage() {
 
   const companies = useMemo(() => {
     const all = aggregateByCompany(filtered)
-    return (knownOnly || spocOnly) ? all.filter(c => linkFilter(c.recruiterName)) : all
-  }, [filtered, knownOnly, spocOnly, linkFilter])
+    const byLinks = (knownOnly || spocOnly) ? all.filter(c => linkFilter(c.recruiterName)) : all
+    return ownerParam ? byLinks.filter(c => ownerMatches(c.recruiterName)) : byLinks
+  }, [filtered, knownOnly, spocOnly, linkFilter, ownerParam, ownerMatches])
   const tableGroups = useMemo(() => {
     const all = groupByCompany(filtered)
-    return (knownOnly || spocOnly) ? all.filter(g => linkFilter(g.recruiterName)) : all
-  }, [filtered, knownOnly, spocOnly, linkFilter])
+    const byLinks = (knownOnly || spocOnly) ? all.filter(g => linkFilter(g.recruiterName)) : all
+    return ownerParam ? byLinks.filter(g => ownerMatches(g.recruiterName)) : byLinks
+  }, [filtered, knownOnly, spocOnly, linkFilter, ownerParam, ownerMatches])
   // How many companies each sector holds across the WHOLE filtered set, not
   // just the current page. Cards view groups by sector but only ever receives
   // the 50 companies on this page, so "BFSI (6 shown)" used to mean "6 of the
@@ -493,6 +539,25 @@ export default function IntelPage() {
             Three states on one control, because they are one decision:
             off → annotate → only-known. Off is the default and costs nothing.
             The title says plainly what switching it on downloads. */}
+        {/* Who owns it. A select, not pills: the committee is ~20 people and
+            pills would eat the filter bar. Always available — owner records
+            are one small doc per assigned company, so unlike "Show who we
+            know" this needs no 31k-document load. */}
+        <Select
+          value={ownerParam}
+          onChange={e => setOwnerFilter(e.target.value)}
+          aria-label="Filter by who owns the company"
+          style={{ width: 'auto', flexShrink: 0 }}
+        >
+          <option value="">All owners</option>
+          <option value="me">Assigned to me</option>
+          <option value="none">Unassigned</option>
+          {ownerPeople.length ? <option disabled>──────</option> : null}
+          {ownerPeople.map(p => (
+            <option key={p.uid} value={p.uid}>{p.label}{p.count ? ` (${p.count})` : ''}</option>
+          ))}
+        </Select>
+
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           <button
             type="button"
@@ -620,6 +685,10 @@ export default function IntelPage() {
             onRowClick={setSelectedRecord}
             contextMenu={handleContextMenu}
             linkCounts={linkLoading ? null : linkCounts}
+            ownerLabel={name => {
+              const o = ownerFor(owners, name)
+              return o ? String(o.ownerEmail || o.ownerUid).split('@')[0] : null
+            }}
           />
         ) : viewMode === VIEW.CARDS ? (
           <CardsView
