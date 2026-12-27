@@ -392,12 +392,15 @@ export default function IntelPage() {
     pageContentRef.current?.scrollTo({ top: 0, behavior: 'auto' })
   }
 
-  // Memoize total company count across ALL records (not filtered) — used in summary bar
-  const allCompaniesCount = useMemo(() => aggregateByCompany(records).length, [records])
-
-  // Summary counts
-  const gapCount    = useMemo(() => records.filter(r => r._iiftStatus === 'gap').length, [records])
-  const atIiftCount = useMemo(() => records.filter(r => r._iiftStatus === 'at_iift').length, [records])
+  // Summary counts, in COMPANIES — the same unit the pager and the table rows
+  // use. Counting raw records here read as a contradiction: 1,182 "At IIFT"
+  // records are only 193 distinct companies, and the pager said so directly
+  // underneath. aggregateByCompany already rolls a company up to at_iift if
+  // any one of its appearances is.
+  const allCompanies = useMemo(() => aggregateByCompany(records), [records])
+  const allCompaniesCount = allCompanies.length
+  const gapCount    = useMemo(() => allCompanies.filter(c => c._iiftStatus === 'gap').length, [allCompanies])
+  const atIiftCount = useMemo(() => allCompanies.filter(c => c._iiftStatus === 'at_iift').length, [allCompanies])
 
   const handleContextMenu = (e, record) => {
     e.preventDefault(); e.stopPropagation()
@@ -475,22 +478,24 @@ export default function IntelPage() {
       {!loading && records.length > 0 && (
         <div style={{ display: 'flex', gap: 10, padding: '10px 24px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', flexShrink: 0, overflowX: 'auto' }}>
           <SummaryChip
-            icon={Building2} color="blue"
-            label="Total Records" value={records.length.toLocaleString()}
+            icon={Building2} color="gray"
+            label="Companies" value={allCompaniesCount.toLocaleString()}
+            hint={`${records.length.toLocaleString()} appearance records across ${colleges.length} colleges`}
           />
           <SummaryChip
             icon={CheckCircle} color="green"
-            label="At IIFT" value={atIiftCount.toLocaleString()} edge
+            label="Companies at IIFT" value={atIiftCount.toLocaleString()} edge
             active={iiftFilter === 'at_iift'} onClick={() => setIiftFilter(iiftFilter === 'at_iift' ? '' : 'at_iift')}
           />
           <SummaryChip
             icon={TrendingUp} color="amber"
-            label="IIFT Gap" value={gapCount.toLocaleString()} edge
+            label="Companies in the gap" value={gapCount.toLocaleString()} edge
             active={iiftFilter === 'gap'} onClick={() => setIiftFilter(iiftFilter === 'gap' ? '' : 'gap')}
           />
           <SummaryChip
-            icon={Building2} color="gray"
-            label="Companies" value={allCompaniesCount.toLocaleString()}
+            icon={Building2} color="blue"
+            label="Appearance records" value={records.length.toLocaleString()}
+            hint="One row per company per college per year — the same company can appear many times"
           />
         </div>
       )}
@@ -637,8 +642,16 @@ export default function IntelPage() {
 
         {/* Count + view toggle: one unit, never wrapped apart from each other. */}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0, height: 32 }}>
-        <span style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-          {filtered.length.toLocaleString()} record{filtered.length !== 1 ? 's' : ''}
+        {/* Both units: the pager below counts companies, so a bare record
+            count here read as a contradiction. */}
+        <span
+          style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+          title={`${companies.length.toLocaleString()} distinct companies, from ${filtered.length.toLocaleString()} appearance records`}
+        >
+          {companies.length.toLocaleString()} compan{companies.length !== 1 ? 'ies' : 'y'}
+          <span style={{ color: 'var(--text-3)', opacity: 0.7 }}>
+            {' · '}{filtered.length.toLocaleString()} record{filtered.length !== 1 ? 's' : ''}
+          </span>
         </span>
 
         <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
@@ -1065,7 +1078,7 @@ function EmptyState({ canUpload, canWrite, onUpload, onAdd }) {
  * the colour means. These chips were already the IIFT filter, so they are
  * where a reader is most likely to connect the two.
  */
-function SummaryChip({ icon: Icon, color, label, value, active, onClick, edge }) {
+function SummaryChip({ icon: Icon, color, label, value, active, onClick, edge, hint }) {
   return (
     <div
       onClick={onClick}
@@ -1078,12 +1091,14 @@ function SummaryChip({ icon: Icon, color, label, value, active, onClick, edge })
         transition: 'border-color 0.12s ease, background 0.12s ease',
         // Mirrors the row marker exactly, so the chip reads as its key.
         boxShadow: edge ? `inset 3px 0 0 0 var(--${color})` : undefined,
-        paddingLeft: edge ? 14 : undefined,
+        // The 3px inset stripe paints over the left padding, so add it back
+        // on top of the base 12px — otherwise the icon crowds the marker.
+        paddingLeft: edge ? 15 : undefined,
       }}
-      title={edge ? `Rows with a ${color === 'green' ? 'green' : 'amber'} left edge in the table` : undefined}
+      title={hint || (edge ? `Companies with a ${color === 'green' ? 'green' : 'amber'} left edge in the table` : undefined)}
     >
-      <Icon size={13} color={`var(--${color}-text, var(--text-3))`} />
-      <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{label}</span>
+      <Icon size={13} color={`var(--${color}-text, var(--text-3))`} style={{ flexShrink: 0, display: 'block' }} />
+      <span style={{ fontSize: 11, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{label}</span>
       <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>{value}</span>
     </div>
   )

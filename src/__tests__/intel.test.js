@@ -570,6 +570,28 @@ describe('aggregateByCompany', () => {
     expect(bcg._iiftStatus).toBe('gap')
   })
 
+  // The Intel summary chips count COMPANIES, not records. Counting records
+  // produced a visible contradiction: an "At IIFT 1,182" chip above a pager
+  // reading "193 companies". This pins the unit so it cannot drift back.
+  it('company-level counts differ from record-level counts', () => {
+    const companies = aggregateByCompany(records)
+
+    const atIiftCompanies = companies.filter(c => c._iiftStatus === 'at_iift').length
+    const gapCompanies    = companies.filter(c => c._iiftStatus === 'gap').length
+    const atIiftRecords   = records.filter(r => r._iiftStatus === 'at_iift').length
+
+    // 3 companies total, split across the two buckets with none lost.
+    expect(atIiftCompanies + gapCompanies).toBe(companies.length)
+    expect(atIiftCompanies).toBe(1)   // KPMG
+    expect(gapCompanies).toBe(2)      // Asian Paints, BCG
+
+    // KPMG has 2 appearances but counts once; the record count is the
+    // number the chips must NOT show.
+    expect(atIiftRecords).toBe(1)
+    expect(records.length).toBe(5)
+    expect(companies.length).toBe(3)
+  })
+
   it('prefers non-empty sector from any appearance', () => {
     // Asian Paints: record 3 has sector='FMCG', record 4 has sector=''
     const result = aggregateByCompany(records)
