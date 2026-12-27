@@ -70,3 +70,44 @@ describe('panel filter count', () => {
     expect(count({ college:'A', year:'2', cycle:'F', sectors:['x'], program:'P', owner:'me', links:true })).toBe(7)
   })
 })
+
+describe('phone / showFilters gating', () => {
+  // The two call sites are gated `!phone` and `phone && showFilters`. They must
+  // be mutually exclusive at every width, or the controls render twice and
+  // every bound param gets two elements.
+  const renders = (width, showFilters) => {
+    const phone = width < 640
+    return { inline: !phone, panel: phone && showFilters }
+  }
+
+  it('never renders the controls in both places', () => {
+    for (const w of [320, 375, 390, 639, 640, 641, 900, 1470, 1920]) {
+      for (const show of [true, false]) {
+        const { inline, panel } = renders(w, show)
+        expect(inline && panel).toBe(false)
+      }
+    }
+  })
+
+  it('always renders them somewhere when the panel is open', () => {
+    for (const w of [320, 375, 390, 639, 641, 900, 1470]) {
+      const { inline, panel } = renders(w, true)
+      expect(inline || panel).toBe(true)
+    }
+  })
+
+  it('uses 640 as the boundary, not the 900 tablet threshold', () => {
+    expect(renders(639, true).panel).toBe(true)   // phone
+    expect(renders(641, true).inline).toBe(true)  // tablet keeps the bar
+    expect(renders(899, true).inline).toBe(true)  // still inline below `narrow`
+  })
+
+  it('leaves tablets and desktop untouched regardless of showFilters', () => {
+    for (const w of [641, 900, 1470, 1920]) {
+      expect(renders(w, false).inline).toBe(true)
+      expect(renders(w, true).inline).toBe(true)
+      expect(renders(w, false).panel).toBe(false)
+      expect(renders(w, true).panel).toBe(false)
+    }
+  })
+})

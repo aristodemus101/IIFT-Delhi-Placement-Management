@@ -113,3 +113,46 @@ describe('IntelFilterControls', () => {
     }
   })
 })
+
+describe('SectorMultiSelect inside the panel', () => {
+  // The panel wraps this control in a grid-spanning <div>. That changes its
+  // layout context, so verify the popover still opens and stays anchored to
+  // its own `position: relative` parent rather than escaping to the document —
+  // the failure mode behind the .sr-only whole-page-scroll bug.
+  it('opens its popover in the panel', () => {
+    renderAt(true)
+    const trigger = screen.getByText(/sectors?/i, { selector: 'button, button *' }).closest('button')
+    expect(trigger).toBeTruthy()
+    fireEvent.click(trigger)
+    // The popover lists the sector options once open.
+    expect(screen.getByText('BFSI')).toBeTruthy()
+    expect(screen.getByText('FMCG')).toBeTruthy()
+  })
+
+  it('anchors the popover to a positioned parent, not the document', () => {
+    renderAt(true)
+    const trigger = screen.getByText(/sectors?/i, { selector: 'button, button *' }).closest('button')
+    fireEvent.click(trigger)
+    const pop = [...document.querySelectorAll('div')]
+      .find(el => el.style.position === 'absolute' && el.style.zIndex === '200')
+    expect(pop).toBeTruthy()
+    // Walk up: an absolute child must find a positioned ancestor, or it
+    // resolves against the document and can extend the page.
+    let el = pop.parentElement, anchored = false
+    while (el && el !== document.body) {
+      const p = el.style.position
+      if (p === 'relative' || p === 'absolute' || p === 'fixed') { anchored = true; break }
+      el = el.parentElement
+    }
+    expect(anchored).toBe(true)
+  })
+
+  it('still toggles a sector from inside the panel', () => {
+    const toggleSector = vi.fn()
+    renderAt(true, { toggleSector })
+    const trigger = screen.getByText(/sectors?/i, { selector: 'button, button *' }).closest('button')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByText('BFSI'))
+    expect(toggleSector).toHaveBeenCalledWith('BFSI')
+  })
+})
