@@ -100,21 +100,14 @@ export default function Layout() {
   // Pages that own their scrolling need the outlet to be a flex column they
   // can fill, not a scroll container that sizes to content. Keyed by route so
   // every other page keeps the default behaviour it was built against.
-  // A page belongs here when its root is `display:flex; height:100%` with its
-  // own `flex:1; overflow:auto` scroller inside. Such a page needs the outlet
-  // to be a flex column it can FILL. Give it the default `overflow:auto`
-  // instead and its `height:100%` resolves against an auto-height box: the
-  // inner scroller never gets a bounded height, content grows the outlet, and
-  // the whole page scrolls — sidebar and header included — rather than just
-  // the table. Intel was built this way but was missing from this list.
-  const SELF_SCROLLING = ['/alum-base', '/intel']
-  const isSelfScrolling = SELF_SCROLLING.includes(location.pathname.replace(/\/+$/, ''))
+  const SELF_SCROLLING = ['/alum-base']
+  const isAlumBase = SELF_SCROLLING.includes(location.pathname.replace(/\/+$/, ''))
   const outletStyle = {
     flex: 1,
-    overflow: isSelfScrolling ? 'hidden' : 'auto',
+    overflow: isAlumBase ? 'hidden' : 'auto',
     minHeight: 0,
     background: 'var(--surface)',
-    ...(isSelfScrolling ? { display: 'flex', flexDirection: 'column' } : {}),
+    ...(isAlumBase ? { display: 'flex', flexDirection: 'column' } : {}),
   }
   const courseAllLabel = 'All'
 

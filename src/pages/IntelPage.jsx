@@ -1078,22 +1078,12 @@ function EmptyState({ canUpload, canWrite, onUpload, onAdd }) {
  * the colour means. These chips were already the IIFT filter, so they are
  * where a reader is most likely to connect the two.
  */
-export function SummaryChip({ icon: Icon, color, label, value, active, onClick, edge, hint }) {
+function SummaryChip({ icon: Icon, color, label, value, active, onClick, edge, hint }) {
   return (
     <div
       onClick={onClick}
       style={{
-        display: 'flex', alignItems: 'center', gap: 8,
-        // All four paddings as longhands, never the `padding` shorthand.
-        // React renders an `undefined` longhand as an empty declaration, which
-        // still OVERRIDES the shorthand and resets that side to 0 — the
-        // non-edge chips were rendering padding-left:0 while their right side
-        // kept 12px. Longhands only, so every chip gets the same box.
-        paddingTop: 6, paddingBottom: 6, paddingRight: 12,
-        // The 3px inset stripe paints over the left padding, so edge chips add
-        // it back on top of the base 12px to keep the icon optically level
-        // with the icons on the plain chips.
-        paddingLeft: edge ? 15 : 12,
+        display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px',
         borderRadius: 8, border: `1px solid ${active ? `var(--${color}-border)` : 'var(--border)'}`,
         background: active ? `var(--${color}-bg)` : 'var(--surface2)',
         cursor: onClick ? 'pointer' : 'default',
@@ -1101,6 +1091,9 @@ export function SummaryChip({ icon: Icon, color, label, value, active, onClick, 
         transition: 'border-color 0.12s ease, background 0.12s ease',
         // Mirrors the row marker exactly, so the chip reads as its key.
         boxShadow: edge ? `inset 3px 0 0 0 var(--${color})` : undefined,
+        // The 3px inset stripe paints over the left padding, so add it back
+        // on top of the base 12px — otherwise the icon crowds the marker.
+        paddingLeft: edge ? 15 : undefined,
       }}
       title={hint || (edge ? `Companies with a ${color === 'green' ? 'green' : 'amber'} left edge in the table` : undefined)}
     >
