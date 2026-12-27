@@ -496,7 +496,14 @@ export default function IntelPage() {
       )}
 
       {/* Filter bar */}
-      <div className="filter-bar" style={{ padding: '10px 24px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
+      {/* Two groups, not one wrapping row. With everything in a single
+          flexWrap list, adding the owner filter pushed the record count and
+          the view toggle onto a second line where they floated detached from
+          anything — `marginLeft: auto` on a wrapped item aligns it to the end
+          of ITS line, not the bar. The filters wrap among themselves; the
+          count and view toggle stay together on the right. */}
+      <div className="filter-bar" style={{ padding: '10px 24px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', gap: 10, alignItems: 'flex-start', flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', flex: 1, minWidth: 0 }}>
         {/* Search */}
         <div style={{ position: 'relative', minWidth: 180 }}>
           <Search size={13} style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-3)', pointerEvents: 'none' }} />
@@ -626,11 +633,14 @@ export default function IntelPage() {
           <Btn size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Btn>
         )}
 
-        <span style={{ fontSize: 12, color: 'var(--text-3)', marginLeft: 'auto' }}>
+        </div>
+
+        {/* Count + view toggle: one unit, never wrapped apart from each other. */}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0, height: 32 }}>
+        <span style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
           {filtered.length.toLocaleString()} record{filtered.length !== 1 ? 's' : ''}
         </span>
 
-        {/* View toggle */}
         <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
           {[
             [VIEW.TABLE,     List,       'Table view'],
@@ -647,6 +657,7 @@ export default function IntelPage() {
               <Icon size={14} />
             </button>
           ))}
+        </div>
         </div>
       </div>
 
