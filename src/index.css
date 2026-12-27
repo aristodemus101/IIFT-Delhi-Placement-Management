@@ -368,6 +368,17 @@ button:not(:disabled):active {
     gap: 6px !important;
   }
 
+  /* Inside the collapsible panel the grid cell sets the width, so the select
+     must fill it rather than size to its content. UI.jsx's Select already
+     defaults to width:100%; this defeats any `width:auto` that leaks through
+     and keeps a 1fr cell from being widened by a long option at 320px.
+     Scoped to the panel — NOT to `.filter-bar select` generally, which would
+     also hit Activity, Placed and TPO and risk horizontal overflow there. */
+  .intel-filter-panel select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
   /* Stat cards — 2-col on mobile */
   .stat-grid {
     grid-template-columns: 1fr 1fr !important;

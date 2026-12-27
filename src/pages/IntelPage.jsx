@@ -15,6 +15,7 @@ import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
   AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw, Users, Star,
+  SlidersHorizontal,
 } from 'lucide-react'
 import IntelTable, { groupByCompany, sectorColor } from './intel/IntelTable'
 import CompanyLogo from './intel/CompanyLogo'
@@ -47,6 +48,150 @@ function InlineSpinner() {
         }}
       />
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+    </>
+  )
+}
+
+/**
+ * The six narrowing filters, so they can live in the bar on desktop and in the
+ * collapsible panel on a phone WITHOUT being rendered twice. Page-private, like
+ * SectorMultiSelect and CardsView below — it is one page's layout concern, not
+ * a design-system component, and two call sites is not yet a pattern.
+ *
+ * `phone` only changes widths: in the panel each control fills its grid cell,
+ * so Select's own `width: 100%` default is finally the right answer and the
+ * `width: auto` override is dropped. No behaviour differs between the two.
+ */
+export function IntelFilterControls({
+  phone,
+  college, setCollege, colleges,
+  year, setYear, years,
+  cycle, setCycle, cycles,
+  sectors, sectors_selected, toggleSector, clearSectors,
+  program, setProgram, programs,
+  ownerParam, setOwnerFilter, ownerPeople,
+  linksOn, knownOnly, spocOnly, linkLoading, setLinksMode,
+}) {
+  // In the grid the cell sets the width; in the bar the content does.
+  const w = phone ? undefined : { width: 'auto' }
+  const span = phone ? { gridColumn: '1 / -1' } : undefined
+  return (
+    <>
+      <Select value={college} onChange={e => setCollege(e.target.value)} style={w}>
+        <option value="">All colleges</option>
+        {colleges.map(c => <option key={c} value={c}>{c}</option>)}
+      </Select>
+
+      <Select value={year} onChange={e => setYear(e.target.value)} style={w}>
+        <option value="">All years</option>
+        {years.map(y => <option key={y} value={y}>{y}</option>)}
+      </Select>
+
+      <Select value={cycle} onChange={e => setCycle(e.target.value)} style={w}>
+        <option value="">All cycles</option>
+        {cycles.map(c => <option key={c} value={c}>{c}</option>)}
+      </Select>
+
+      <div style={span}>
+        <SectorMultiSelect
+          options={sectors}
+          selected={sectors_selected}
+          onToggle={toggleSector}
+          onClear={clearSectors}
+        />
+      </div>
+
+      <Select value={program} onChange={e => setProgram(e.target.value)} style={w}>
+        <option value="">All programs</option>
+        {programs.map(p => <option key={p} value={p}>{p}</option>)}
+      </Select>
+
+      {/* ── Show who we know ──────────────────────────────────────────────
+          Three states on one control, because they are one decision:
+          off → annotate → only-known. Off is the default and costs nothing.
+          The title says plainly what switching it on downloads. */}
+      {/* Who owns it. A select, not pills: the committee is ~20 people and
+          pills would eat the filter bar. Always available — owner records
+          are one small doc per assigned company, so unlike "Show who we
+          know" this needs no 31k-document load. */}
+      <Select
+        value={ownerParam}
+        onChange={e => setOwnerFilter(e.target.value)}
+        aria-label="Filter by who owns the company"
+        style={phone ? undefined : { width: 'auto', flexShrink: 0 }}
+      >
+        <option value="">All owners</option>
+        <option value="me">Assigned to me</option>
+        <option value="none">Unassigned</option>
+        {ownerPeople.length ? <option disabled>──────</option> : null}
+        {ownerPeople.map(p => (
+          <option key={p.uid} value={p.uid}>{p.label}{p.count ? ` (${p.count})` : ''}</option>
+        ))}
+      </Select>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, flexWrap: 'wrap', ...(span || {}) }}>
+        <button
+          type="button"
+          onClick={() => setLinksMode(linksOn ? '' : '1')}
+          aria-pressed={linksOn}
+          title={linksOn
+            ? 'Hide contact and alumni counts'
+            : 'Loads the alumni and outreach contact directories (~31,000 records) to show how many we have at each company'}
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 5,
+            height: 30, padding: '0 10px', fontSize: 13,
+            border: `1px solid ${linksOn ? 'var(--accent)' : 'var(--border)'}`,
+            borderRadius: 8,
+            background: linksOn ? 'var(--accent-bg)' : 'var(--surface2)',
+            color: linksOn ? 'var(--accent-dark)' : 'var(--text)',
+            cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
+          }}
+        >
+          {linkLoading && linksOn ? <InlineSpinner /> : <Users size={13} />}
+          Show who we know
+        </button>
+        {/* Only offered once the counts exist — narrowing by data that has
+            not loaded would silently show an empty page. */}
+        {linksOn && !linkLoading && (
+          <button
+            type="button"
+            onClick={() => setLinksMode(knownOnly ? '1' : 'known')}
+            aria-pressed={knownOnly}
+            title="Show only companies where we have a contact or an alum"
+            style={{
+              display: 'inline-flex', alignItems: 'center',
+              height: 30, padding: '0 10px', fontSize: 13,
+              border: `1px solid ${knownOnly ? 'var(--accent)' : 'var(--border)'}`,
+              borderRadius: 8,
+              background: knownOnly ? 'var(--accent-bg)' : 'var(--surface2)',
+              color: knownOnly ? 'var(--accent-dark)' : 'var(--text-2)',
+              cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
+            }}
+          >
+            We know someone here
+          </button>
+        )}
+        {linksOn && !linkLoading && (
+          <button
+            type="button"
+            onClick={() => setLinksMode(spocOnly ? '1' : 'spoc')}
+            aria-pressed={spocOnly}
+            title="Show only companies with a primary SPOC marked on the Outreach page"
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              height: 30, padding: '0 10px', fontSize: 13,
+              border: `1px solid ${spocOnly ? 'var(--amber)' : 'var(--border)'}`,
+              borderRadius: 8,
+              background: spocOnly ? 'var(--amber-bg)' : 'var(--surface2)',
+              color: spocOnly ? 'var(--amber-text)' : 'var(--text-2)',
+              cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
+            }}
+          >
+            <Star size={12} aria-hidden="true" fill={spocOnly ? 'currentColor' : 'none'} />
+            Has a primary SPOC
+          </button>
+        )}
+      </div>
     </>
   )
 }
@@ -209,10 +354,20 @@ export default function IntelPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 900)
+  // Separate from `narrow` on purpose. `narrow` is < 900 — a TABLET threshold
+  // used for grid columns and the Pager. The filter collapse is < 640, to match
+  // the `.filter-bar` media query, so tablets keep the full inline bar.
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640)
+  // Collapsed on phones, open everywhere else — so >= 640px renders exactly as
+  // it did before this existed.
+  const [showFilters, setShowFilters] = useState(() => typeof window === 'undefined' || window.innerWidth >= 640)
   const pageContentRef = useRef(null)
 
   useEffect(() => {
-    const onResize = () => setNarrow(window.innerWidth < 900)
+    const onResize = () => {
+      setNarrow(window.innerWidth < 900)
+      setPhone(window.innerWidth < 640)
+    }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [])
@@ -421,10 +576,29 @@ export default function IntelPage() {
 
   const clearFilters = () => {
     setSearch('')
-    setSearchParams({}, { replace: true })
+    // Keep `view`. It is a display mode, not a filter: wiping every param sent
+    // anyone in Cards or Benchmark view back to the table without asking. That
+    // was barely noticeable on desktop and a trap on a phone, where Cards is
+    // the readable view.
+    setSearchParams(prev => {
+      const keep = new URLSearchParams()
+      const view = prev.get(P.view)
+      if (view) keep.set(P.view, view)
+      return keep
+    }, { replace: true })
   }
 
   const hasFilters = search || college || year || cycle || sectorRaw || program || iiftFilter || linksOn
+
+  // How many filters are hidden behind the collapsed panel, for its button.
+  // Only what is INSIDE the panel counts: `search` keeps its own visible input
+  // in the bar, and the IIFT filter is set by the summary chips above, which
+  // stay on screen. A multi-select counts once — it is one decision, not n.
+  // Mirrors activeFilterCount() in src/lib/alumni.js, which skips `query`.
+  const panelFilterCount =
+    (college ? 1 : 0) + (year ? 1 : 0) + (cycle ? 1 : 0) +
+    (sectors_selected.length ? 1 : 0) + (program ? 1 : 0) +
+    (ownerParam ? 1 : 0) + (linksOn ? 1 : 0)
 
   if (error) {
     return (
@@ -520,119 +694,37 @@ export default function IntelPage() {
           />
         </div>
 
-        <Select value={college} onChange={e => setCollege(e.target.value)} style={{ width: 'auto' }}>
-          <option value="">All colleges</option>
-          {colleges.map(c => <option key={c} value={c}>{c}</option>)}
-        </Select>
-
-        <Select value={year} onChange={e => setYear(e.target.value)} style={{ width: 'auto' }}>
-          <option value="">All years</option>
-          {years.map(y => <option key={y} value={y}>{y}</option>)}
-        </Select>
-
-        <Select value={cycle} onChange={e => setCycle(e.target.value)} style={{ width: 'auto' }}>
-          <option value="">All cycles</option>
-          {cycles.map(c => <option key={c} value={c}>{c}</option>)}
-        </Select>
-
-        <SectorMultiSelect
-          options={sectors}
-          selected={sectors_selected}
-          onToggle={toggleSector}
-          onClear={clearSectors}
-        />
-
-        <Select value={program} onChange={e => setProgram(e.target.value)} style={{ width: 'auto' }}>
-          <option value="">All programs</option>
-          {programs.map(p => <option key={p} value={p}>{p}</option>)}
-        </Select>
-
-        {/* ── Show who we know ──────────────────────────────────────────────
-            Three states on one control, because they are one decision:
-            off → annotate → only-known. Off is the default and costs nothing.
-            The title says plainly what switching it on downloads. */}
-        {/* Who owns it. A select, not pills: the committee is ~20 people and
-            pills would eat the filter bar. Always available — owner records
-            are one small doc per assigned company, so unlike "Show who we
-            know" this needs no 31k-document load. */}
-        <Select
-          value={ownerParam}
-          onChange={e => setOwnerFilter(e.target.value)}
-          aria-label="Filter by who owns the company"
-          style={{ width: 'auto', flexShrink: 0 }}
-        >
-          <option value="">All owners</option>
-          <option value="me">Assigned to me</option>
-          <option value="none">Unassigned</option>
-          {ownerPeople.length ? <option disabled>──────</option> : null}
-          {ownerPeople.map(p => (
-            <option key={p.uid} value={p.uid}>{p.label}{p.count ? ` (${p.count})` : ''}</option>
-          ))}
-        </Select>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={() => setLinksMode(linksOn ? '' : '1')}
-            aria-pressed={linksOn}
-            title={linksOn
-              ? 'Hide contact and alumni counts'
-              : 'Loads the alumni and outreach contact directories (~31,000 records) to show how many we have at each company'}
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 5,
-              height: 30, padding: '0 10px', fontSize: 13,
-              border: `1px solid ${linksOn ? 'var(--accent)' : 'var(--border)'}`,
-              borderRadius: 8,
-              background: linksOn ? 'var(--accent-bg)' : 'var(--surface2)',
-              color: linksOn ? 'var(--accent-dark)' : 'var(--text)',
-              cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
-            }}
+        {/* On a phone the six narrowing controls move into the panel below.
+            Rendered in exactly ONE place at any width — never both, or every
+            aria-label and bound param would exist twice in the DOM. */}
+        {phone && (
+          <Btn
+            size="sm"
+            variant={showFilters || panelFilterCount ? 'primary' : 'ghost'}
+            onClick={() => setShowFilters(s => !s)}
+            aria-expanded={showFilters}
+            aria-controls="intel-filter-panel"
           >
-            {linkLoading && linksOn ? <InlineSpinner /> : <Users size={13} />}
-            Show who we know
-          </button>
-          {/* Only offered once the counts exist — narrowing by data that has
-              not loaded would silently show an empty page. */}
-          {linksOn && !linkLoading && (
-            <button
-              type="button"
-              onClick={() => setLinksMode(knownOnly ? '1' : 'known')}
-              aria-pressed={knownOnly}
-              title="Show only companies where we have a contact or an alum"
-              style={{
-                display: 'inline-flex', alignItems: 'center',
-                height: 30, padding: '0 10px', fontSize: 13,
-                border: `1px solid ${knownOnly ? 'var(--accent)' : 'var(--border)'}`,
-                borderRadius: 8,
-                background: knownOnly ? 'var(--accent-bg)' : 'var(--surface2)',
-                color: knownOnly ? 'var(--accent-dark)' : 'var(--text-2)',
-                cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
-              }}
-            >
-              We know someone here
-            </button>
-          )}
-          {linksOn && !linkLoading && (
-            <button
-              type="button"
-              onClick={() => setLinksMode(spocOnly ? '1' : 'spoc')}
-              aria-pressed={spocOnly}
-              title="Show only companies with a primary SPOC marked on the Outreach page"
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5,
-                height: 30, padding: '0 10px', fontSize: 13,
-                border: `1px solid ${spocOnly ? 'var(--amber)' : 'var(--border)'}`,
-                borderRadius: 8,
-                background: spocOnly ? 'var(--amber-bg)' : 'var(--surface2)',
-                color: spocOnly ? 'var(--amber-text)' : 'var(--text-2)',
-                cursor: 'pointer', fontFamily: 'var(--font-sans)', whiteSpace: 'nowrap',
-              }}
-            >
-              <Star size={12} aria-hidden="true" fill={spocOnly ? 'currentColor' : 'none'} />
-              Has a primary SPOC
-            </button>
-          )}
-        </div>
+            <SlidersHorizontal size={13} />
+            Filters{panelFilterCount ? ` · ${panelFilterCount}` : ''}
+          </Btn>
+        )}
+
+        {!phone && (
+          <IntelFilterControls
+            phone={false}
+            college={college} setCollege={setCollege} colleges={colleges}
+            year={year} setYear={setYear} years={years}
+            cycle={cycle} setCycle={setCycle} cycles={cycles}
+            sectors={sectors} sectors_selected={sectors_selected}
+            toggleSector={toggleSector} clearSectors={clearSectors}
+            program={program} setProgram={setProgram} programs={programs}
+            ownerParam={ownerParam} setOwnerFilter={setOwnerFilter} ownerPeople={ownerPeople}
+            linksOn={linksOn} knownOnly={knownOnly} spocOnly={spocOnly}
+            linkLoading={linkLoading} setLinksMode={setLinksMode}
+          />
+        )}
+
 
         {hasFilters && (
           <Btn size="sm" variant="ghost" onClick={clearFilters}>Clear filters</Btn>
@@ -673,6 +765,35 @@ export default function IntelPage() {
         </div>
         </div>
       </div>
+
+      {/* Collapsible filter panel — phones only.
+          A plain block in the normal flow: no position, no overflow, no new
+          containing block. That matters — a positioned or scrolling ancestor
+          here is what caused the `.sr-only` whole-page-scroll bug. */}
+      {phone && showFilters && (
+        <div
+          id="intel-filter-panel"
+          className="intel-filter-panel"
+          style={{
+            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8,
+            padding: '10px 16px', borderBottom: '1px solid var(--border)',
+            background: 'var(--surface2)', flexShrink: 0,
+          }}
+        >
+          <IntelFilterControls
+            phone
+            college={college} setCollege={setCollege} colleges={colleges}
+            year={year} setYear={setYear} years={years}
+            cycle={cycle} setCycle={setCycle} cycles={cycles}
+            sectors={sectors} sectors_selected={sectors_selected}
+            toggleSector={toggleSector} clearSectors={clearSectors}
+            program={program} setProgram={setProgram} programs={programs}
+            ownerParam={ownerParam} setOwnerFilter={setOwnerFilter} ownerPeople={ownerPeople}
+            linksOn={linksOn} knownOnly={knownOnly} spocOnly={spocOnly}
+            linkLoading={linkLoading} setLinksMode={setLinksMode}
+          />
+        </div>
+      )}
 
       {/* Main content */}
       <div ref={pageContentRef} className="page-content" style={{ flex: 1, overflow: 'auto', padding: viewMode === VIEW.TABLE ? 0 : '20px 24px' }}>
