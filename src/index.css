@@ -307,7 +307,29 @@ button:not(:disabled):active {
 }
 
 /* Utility */
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+/* Visually hidden, but readable by screen readers.
+   `position: fixed`, NOT `absolute`. An absolutely positioned element with no
+   positioned ancestor resolves against the initial containing block — the
+   document — so each one lands at its own absolute Y and EXTENDS the page.
+   On Intel that is one span per table row: 50 rows pushed the document to
+   2518px inside a 651px viewport, and the whole page scrolled (sidebar
+   included) instead of just the table. `fixed` anchors to the viewport, so a
+   hidden label can never contribute to document height no matter where it is
+   used or what its ancestors are. Measured on production before and after:
+   document height 2518px -> 651px. */
+.sr-only {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip: rect(0, 0, 0, 0);
+}
 
 /* Login page responsive — collapse to single column on narrow screens */
 @media (max-width: 700px) {
