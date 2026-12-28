@@ -194,7 +194,7 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
   // into two headers that each named the institute.
   ctx.fillStyle = COLORS.headerSub
   ctx.font = `400 13px ${FONT}`
-  ctx.fillText('Deemed to be University · Delhi', textX, 61)
+  ctx.fillText('Delhi · Deemed to be University', textX, 61)
   ctx.fillStyle = COLORS.label
   ctx.font = `400 11px ${FONT}`
   ctx.fillText('Ministry of Commerce and Industry, Government of India', textX, 78)
