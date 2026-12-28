@@ -134,9 +134,9 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
     return h + 10
   }
 
-  // The letterhead stacks the name, "Deemed to be University", a hairline rule
-  // and two identity lines beneath it.
-  const HEADER_H = 116
+  // The letterhead stacks the name, campus + ministry, a hairline rule, then
+  // the caption. One block, not two.
+  const HEADER_H = 112
   const NAME_BLOCK_H = 84
   const personalH = sectionHeight(personal)
   const academicsH = sectionHeight(academics)
@@ -187,43 +187,44 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
     if (ctx.measureText(title).width <= titleMaxW) break
     titleSize -= 0.5
   } while (titleSize > 14)
-  ctx.fillText(title, textX, 44)
+  ctx.fillText(title, textX, 42)
 
+  // One stack under the title, not a second block below a divider. The rule
+  // used to sit between these lines and the title, which split the letterhead
+  // into two headers that each named the institute.
   ctx.fillStyle = COLORS.headerSub
   ctx.font = `400 13px ${FONT}`
-  ctx.fillText('Deemed to be University', textX, 63)
+  ctx.fillText('Deemed to be University · Delhi', textX, 61)
+  ctx.fillStyle = COLORS.label
+  ctx.font = `400 11px ${FONT}`
+  ctx.fillText('Ministry of Commerce and Industry, Government of India', textX, 78)
 
-  // Accreditations, right-aligned on two lines.
+  // Accreditations and establishment, right-aligned against the same stack.
   ctx.textAlign = 'right'
   ctx.fillStyle = COLORS.headerText
   ctx.font = `500 13px ${FONT}`
-  ctx.fillText('NAAC A+ Grade', W - PAD, 40)
-  ctx.fillText('AACSB Accredited', W - PAD, 59)
+  ctx.fillText('NAAC A+ Grade', W - PAD, 42)
+  ctx.fillText('AACSB Accredited', W - PAD, 61)
+  ctx.fillStyle = COLORS.label
+  ctx.font = `400 11px ${FONT}`
+  ctx.fillText('Est. 1963', W - PAD, 78)
   ctx.textAlign = 'left'
 
-  // Hairline rule closing the letterhead, as on the printed sheet.
+  // Single hairline closing the whole letterhead.
   ctx.strokeStyle = COLORS.headerRule
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.moveTo(PAD, HEADER_H - 28.5)
-  ctx.lineTo(W - PAD, HEADER_H - 28.5)
+  ctx.moveTo(PAD, HEADER_H - 16.5)
+  ctx.lineTo(W - PAD, HEADER_H - 16.5)
   ctx.stroke()
 
-  // Identity line under the rule: campus, ministry, year of establishment.
-  // Plain text, no letter-spacing and no interpuncts — the earlier spaced
-  // "IIFT DELHI · CANDIDATE PROFILE" read as decoration rather than as the
-  // institution's own particulars.
+  // Caption below the rule: what this document is, and when it was made.
   const gen = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  ctx.font = `600 10px ${FONT}`
+  ctx.fillStyle = COLORS.label
+  ctx.fillText('CANDIDATE PROFILE', PAD, HEADER_H - 2)
   ctx.font = `400 10px ${FONT}`
-  ctx.fillStyle = COLORS.headerSub
-  ctx.fillText('Indian Institute of Foreign Trade, Delhi', PAD, HEADER_H - 14)
-  ctx.fillStyle = COLORS.label
-  ctx.fillText('Ministry of Commerce and Industry, Government of India', PAD, HEADER_H - 2)
-
   ctx.textAlign = 'right'
-  ctx.fillStyle = COLORS.headerSub
-  ctx.fillText('Est. 1963', W - PAD, HEADER_H - 14)
-  ctx.fillStyle = COLORS.label
   ctx.fillText(`Generated ${gen}`, W - PAD, HEADER_H - 2)
   ctx.textAlign = 'left'
 
