@@ -26,53 +26,6 @@ const COLORS = {
 
 const FONT = 'Helvetica Neue, Helvetica, Arial, sans-serif'
 
-/**
- * The institute roundel: concentric navy rings with "IIFT" across the middle
- * and the full name curved around the inner ring.
- *
- * This is a drawn stand-in, not the official emblem — the real seal is a
- * detailed device and this repo ships no image asset for it. Drawing a
- * recognisable roundel keeps the card self-contained and dependency-free
- * (the whole point of this module); swap in the real artwork by loading an
- * image here if one is ever added to `public/`.
- */
-function drawCrest(ctx, cx, cy, r) {
-  ctx.save()
-  ctx.strokeStyle = COLORS.headerText
-  ctx.fillStyle = COLORS.headerText
-
-  ctx.lineWidth = 2
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
-  ctx.lineWidth = 1
-  ctx.beginPath(); ctx.arc(cx, cy, r - 5, 0, Math.PI * 2); ctx.stroke()
-
-  // Curved legend around the top of the inner ring.
-  const legend = 'INDIAN INSTITUTE OF FOREIGN TRADE'
-  ctx.font = `700 3.6px ${FONT}`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  const sweep = Math.PI * 1.25
-  const start = -Math.PI / 2 - sweep / 2
-  const step = sweep / (legend.length - 1)
-  for (let i = 0; i < legend.length; i++) {
-    const a = start + i * step
-    ctx.save()
-    ctx.translate(cx + Math.cos(a) * (r - 9), cy + Math.sin(a) * (r - 9))
-    ctx.rotate(a + Math.PI / 2)
-    ctx.fillText(legend[i], 0, 0)
-    ctx.restore()
-  }
-
-  // Wordmark across the centre.
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.font = `700 13px Georgia, 'Times New Roman', serif`
-  ctx.fillText('IIFT', cx, cy + 1)
-
-  ctx.restore()
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'alphabetic'
-}
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath()
@@ -181,8 +134,8 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
     return h + 10
   }
 
-  // Taller than the old navy band: the letterhead stacks the crest, the name,
-  // "Deemed to be University", a hairline rule and the caption beneath it.
+  // The letterhead stacks the name, "Deemed to be University", a hairline rule
+  // and two identity lines beneath it.
   const HEADER_H = 116
   const NAME_BLOCK_H = 84
   const personalH = sectionHeight(personal)
@@ -202,16 +155,15 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
   ctx.fillRect(0, 0, W, H)
 
   // ── Letterhead ────────────────────────────────────────────────────────────
-  // Matches the institute's printed letterhead: white ground, crest at the
-  // left, the full name in navy with "Deemed to be University" beneath it, and
-  // the accreditations right-aligned. A navy band would not read as official
-  // paper, which is what this card is standing in for.
+  // Matches the institute's printed letterhead: white ground, the full name in
+  // navy with "Deemed to be University" beneath it, and the accreditations
+  // right-aligned. A navy band would not read as official paper, which is what
+  // this card is standing in for.
+  //
+  // No emblem is drawn. The repo ships no logo asset and this module is
+  // deliberately dependency-free, so anything here would be an invented mark
+  // on a document that passes for official.
   ctx.textBaseline = 'alphabetic'
-
-  const crestR = 30
-  const crestCx = PAD + crestR
-  const crestCy = 52
-  drawCrest(ctx, crestCx, crestCy, crestR)
 
   // Accreditations first: they are fixed-width, so the title gets whatever
   // space is left. Measured rather than assumed — at 25px the title ran under
@@ -222,7 +174,7 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
     ctx.measureText('AACSB Accredited').width,
   )
 
-  const textX = crestCx + crestR + 16
+  const textX = PAD
   const titleMaxW = W - PAD - accW - 18 - textX
 
   // Shrink the title until it fits beside the accreditations. Georgia at 25px
@@ -235,38 +187,43 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
     if (ctx.measureText(title).width <= titleMaxW) break
     titleSize -= 0.5
   } while (titleSize > 14)
-  ctx.fillText(title, textX, 50)
+  ctx.fillText(title, textX, 44)
 
   ctx.fillStyle = COLORS.headerSub
   ctx.font = `400 13px ${FONT}`
-  ctx.fillText('Deemed to be University', textX, 70)
+  ctx.fillText('Deemed to be University', textX, 63)
 
   // Accreditations, right-aligned on two lines.
   ctx.textAlign = 'right'
   ctx.fillStyle = COLORS.headerText
   ctx.font = `500 13px ${FONT}`
-  ctx.fillText('NAAC A+ Grade', W - PAD, 46)
-  ctx.fillText('AACSB Accredited', W - PAD, 65)
+  ctx.fillText('NAAC A+ Grade', W - PAD, 40)
+  ctx.fillText('AACSB Accredited', W - PAD, 59)
   ctx.textAlign = 'left'
 
   // Hairline rule closing the letterhead, as on the printed sheet.
   ctx.strokeStyle = COLORS.headerRule
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.moveTo(PAD, HEADER_H - 16.5)
-  ctx.lineTo(W - PAD, HEADER_H - 16.5)
+  ctx.moveTo(PAD, HEADER_H - 28.5)
+  ctx.lineTo(W - PAD, HEADER_H - 28.5)
   ctx.stroke()
 
-  // Campus + generated date, small, under the rule.
+  // Identity line under the rule: campus, ministry, year of establishment.
+  // Plain text, no letter-spacing and no interpuncts — the earlier spaced
+  // "IIFT DELHI · CANDIDATE PROFILE" read as decoration rather than as the
+  // institution's own particulars.
   const gen = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-  ctx.font = `600 10px ${FONT}`
-  ctx.fillStyle = COLORS.label
-  let sx = PAD
-  for (const ch of `${institute} · CANDIDATE PROFILE`) {
-    ctx.fillText(ch, sx, HEADER_H - 2); sx += ctx.measureText(ch).width + 1.2
-  }
   ctx.font = `400 10px ${FONT}`
+  ctx.fillStyle = COLORS.headerSub
+  ctx.fillText('Indian Institute of Foreign Trade, Delhi', PAD, HEADER_H - 14)
+  ctx.fillStyle = COLORS.label
+  ctx.fillText('Ministry of Commerce and Industry, Government of India', PAD, HEADER_H - 2)
+
   ctx.textAlign = 'right'
+  ctx.fillStyle = COLORS.headerSub
+  ctx.fillText('Est. 1963', W - PAD, HEADER_H - 14)
+  ctx.fillStyle = COLORS.label
   ctx.fillText(`Generated ${gen}`, W - PAD, HEADER_H - 2)
   ctx.textAlign = 'left'
 
@@ -369,7 +326,9 @@ export function drawProfileCard(profile, { institute = 'IIFT DELHI' } = {}) {
   ctx.beginPath(); ctx.moveTo(PAD, H - 34); ctx.lineTo(W - PAD, H - 34); ctx.stroke()
   ctx.fillStyle = COLORS.footer
   ctx.font = `400 11px ${FONT}`
-  ctx.fillText('Indian Institute of Foreign Trade, Delhi — Placement Committee', PAD, H - 16)
+  // The header already carries the institute's full particulars, so the footer
+  // names only who issued the card.
+  ctx.fillText('Issued by the Placement Committee', PAD, H - 16)
 
   return new Promise(resolve => {
     canvas.toBlob(blob => {
