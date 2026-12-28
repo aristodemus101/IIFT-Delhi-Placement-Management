@@ -132,3 +132,73 @@ describe('profileToText', () => {
     expect(txt).not.toContain('Most Recent Company')
   })
 })
+
+describe('stream, board and university', () => {
+  const withEducation = (extra = {}) => student({
+    'Class XII Stream': 'Science',
+    'Class XII Board Name (CBSE/ICSE/ETC)': 'CBSE',
+    'Secondary Board (Class 10th) (CBSE/ICSE/ETC)': 'ICSE',
+    'UG Specialization': 'Mechanical Engineering',
+    'Full Name of Affiliated University (UG)': 'Savitribai Phule Pune University',
+    ...extra,
+  })
+
+  it('extracts the raw stream, board and university fields', () => {
+    const p = buildStudentProfile(withEducation())
+    expect(p.x12Stream).toBe('Science')
+    expect(p.x12Board).toBe('CBSE')
+    expect(p.x10Board).toBe('ICSE')
+    expect(p.ugStream).toBe('Mechanical Engineering')
+    expect(p.ugUni).toBe('Savitribai Phule Pune University')
+  })
+
+  it('joins stream with board, and stream with university', () => {
+    const p = buildStudentProfile(withEducation())
+    expect(p.x12StreamBoard).toBe('Science · CBSE')
+    expect(p.ugStreamUni).toBe('Mechanical Engineering · Savitribai Phule Pune University')
+  })
+
+  it('falls back to the broader field of UG study when no specialization', () => {
+    const p = buildStudentProfile(withEducation({
+      'UG Specialization': '',
+      'Field of UG study (Engineering/Commerce/Management/Science/etc)': 'Engineering',
+    }))
+    expect(p.ugStream).toBe('Engineering')
+  })
+
+  it('keeps whichever half exists rather than emitting a dangling separator', () => {
+    const onlyStream = buildStudentProfile(withEducation({ 'Class XII Board Name (CBSE/ICSE/ETC)': '' }))
+    expect(onlyStream.x12StreamBoard).toBe('Science')
+
+    const onlyBoard = buildStudentProfile(withEducation({ 'Class XII Stream': '' }))
+    expect(onlyBoard.x12StreamBoard).toBe('CBSE')
+  })
+
+  it('is empty, not " · ", when neither half is present', () => {
+    const p = buildStudentProfile(student())
+    expect(p.x12StreamBoard).toBe('')
+    expect(p.ugStreamUni).toBe('')
+  })
+
+  it('treats placeholder values as missing', () => {
+    const p = buildStudentProfile(withEducation({
+      'Class XII Stream': 'NA',
+      'Class XII Board Name (CBSE/ICSE/ETC)': '-',
+    }))
+    expect(p.x12StreamBoard).toBe('')
+  })
+
+  it('includes the new fields in the copyable text', () => {
+    const text = profileToText(buildStudentProfile(withEducation()))
+    expect(text).toContain('Class XII Stream & Board: Science · CBSE')
+    expect(text).toContain('UG Stream & University: Mechanical Engineering · Savitribai Phule Pune University')
+    expect(text).toContain('Class X Board: ICSE')
+  })
+
+  it('omits the lines entirely when the data is missing', () => {
+    const text = profileToText(buildStudentProfile(student()))
+    expect(text).not.toContain('Stream & Board')
+    expect(text).not.toContain('Stream & University')
+    expect(text).not.toContain('Class X Board')
+  })
+})

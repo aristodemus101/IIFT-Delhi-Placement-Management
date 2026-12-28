@@ -28,6 +28,20 @@ export function buildStudentProfile(student) {
   const ugCollege = clean(getVal(student, 'ug_college'))
   const ugDegreeCollege = [ugDegree, ugCollege].filter(Boolean).join(' · ')
 
+  // Stream / board / university, for the "what did they actually study" line.
+  // UG stream prefers the specialisation (e.g. "Mechanical") and falls back to
+  // the broader field of study (e.g. "Engineering") — the sheet fills one or
+  // the other depending on the cohort.
+  const ugUni    = clean(getVal(student, 'ug_uni'))
+  const ugStream = clean(getVal(student, 'ug_spec')) || clean(getVal(student, 'ug_field'))
+  const x12Stream = clean(getVal(student, 'x12stream'))
+  const x12Board  = clean(getVal(student, 'x12board'))
+  const x10Board  = clean(getVal(student, 'x10board'))
+
+  // Joined for display: "Science · CBSE". Either half may be missing.
+  const x12StreamBoard = [x12Stream, x12Board].filter(Boolean).join(' · ')
+  const ugStreamUni    = [ugStream, ugUni].filter(Boolean).join(' · ')
+
   return {
     name:          clean(getVal(student, 'name')),
     roll:          clean(getVal(student, 'roll')),
@@ -48,6 +62,13 @@ export function buildStudentProfile(student) {
     ugDegree,
     ugCollege,
     ugDegreeCollege,
+    ugUni,
+    ugStream,
+    ugStreamUni,
+    x12Stream,
+    x12Board,
+    x12StreamBoard,
+    x10Board,
     // BD27 academic + SIP-project fields. These always appear on the card, with
     // an "NA" fallback when the student has no value (per request).
     major:         clean(getVal(student, 'major')) || 'NA',
@@ -75,8 +96,11 @@ export function profileToText(p, { institute = 'IIFT Delhi' } = {}) {
   field('Mother', p.mother)
   field('Permanent Address', p.address)
   field('Class X', p.x10 ? `${p.x10}%` : '')
+  field('Class X Board', p.x10Board)
   field('Class XII', p.x12 ? `${p.x12}%` : '')
+  field('Class XII Stream & Board', p.x12StreamBoard)
   field('UG Degree', p.ugDegreeCollege)
+  field('UG Stream & University', p.ugStreamUni)
   field('UG Score', p.ug ? `${p.ug}%` : '')
   field('Major', p.major)
   field('Minor', p.minor)
