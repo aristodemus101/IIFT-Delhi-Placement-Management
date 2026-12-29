@@ -50,7 +50,6 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          VITE_GEMINI_KEY: ${{ secrets.VITE_GEMINI_KEY }}
           VITE_APP_VERSION: ${{ steps.version.outputs.tag }}
           VITE_APP_BUILD_DATE: ${{ steps.version.outputs.date }}
 

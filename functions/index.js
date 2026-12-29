@@ -722,3 +722,87 @@ exports.apolloPhoneWebhook = onRequest(
 // Required AFTER initializeApp() above, which iam.js deliberately does not
 // call itself. See docs/IAM.md §3.
 Object.assign(exports, require("./iam"))
+
+// ── Gemini proxy ─────────────────────────────────────────────────────────────
+// WHY THIS EXISTS. `VITE_GEMINI_KEY` is a Vite env var, which means Vite
+// INLINES IT AS A LITERAL into the client bundle at build time. The key was
+// therefore readable by anyone who loaded the site, and on 2026-12-15 it was
+// drained: 14,915 requests / 74.9M input tokens, averaging ~5,000 input tokens
+// a request — nothing the Remapper or Activity pages generate. The key must
+// never go back into the client.
+//
+// Every Gemini call now goes through here. The key lives in Secret Manager,
+// the caller must be signed in with a role, and a per-user daily cap bounds
+// the damage if an account is compromised.
+const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY')
+
+// Generous for real use (the Remapper is a handful of calls per import),
+// tight enough that a stolen session cannot burn a month of credits.
+const GEMINI_DAILY_PER_USER = 200
+
+/** IST day key, matching the Apollo counters so the two read alike. */
+function istDayKey(d = new Date()) {
+  return new Date(d.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10)
+}
+
+async function assertGeminiRole(auth) {
+  if (!auth?.uid) throw new HttpsError('unauthenticated', 'Must be signed in')
+  const db = getFirestore()
+  const roleSnap = await db.doc(`roles/${auth.uid}`).get()
+  const role = roleSnap.exists ? roleSnap.data()?.role : null
+  if (!role) throw new HttpsError('permission-denied', 'No role assigned')
+  return role
+}
+
+/** Reserve one call against the per-user daily cap, atomically. */
+async function reserveGeminiCall(db, uid) {
+  const ref = db.doc('config/geminiUsage')
+  const day = istDayKey()
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const data = snap.exists ? snap.data() : {}
+    const used = data?.byUserDay?.[day]?.[uid] || 0
+    if (used >= GEMINI_DAILY_PER_USER) {
+      throw new HttpsError('resource-exhausted',
+        `Daily limit of ${GEMINI_DAILY_PER_USER} AI requests reached. Try again tomorrow.`)
+    }
+    tx.set(ref, { byUserDay: { [day]: { [uid]: used + 1 } } }, { merge: true })
+  })
+}
+
+exports.callGemini = onCall(
+  { region: 'asia-south1', invoker: 'public', cors: ALLOWED_ORIGINS, secrets: [GEMINI_API_KEY] },
+  async (request) => {
+    await assertGeminiRole(request.auth)
+    const db = getFirestore()
+    await reserveGeminiCall(db, request.auth.uid)
+
+    const prompt = String(request.data?.prompt || '')
+    if (!prompt.trim()) throw new HttpsError('invalid-argument', 'prompt is required')
+    // Bound the payload. The shortlist matcher embeds student rows, so this
+    // also caps how much data one call can ship to Google.
+    if (prompt.length > 200000) {
+      throw new HttpsError('invalid-argument', 'prompt too large')
+    }
+
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/'
+      + 'gemini-2.5-flash:generateContent?key=' + GEMINI_API_KEY.value()
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 2048 },
+      }),
+    })
+    if (!res.ok) {
+      const body = await res.text()
+      console.error('Gemini call failed', res.status, body.slice(0, 500))
+      throw new HttpsError('unavailable', `Gemini ${res.status}`)
+    }
+    const data = await res.json()
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    return { text: raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim() }
+  },
+)

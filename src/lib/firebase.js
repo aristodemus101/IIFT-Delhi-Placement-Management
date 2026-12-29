@@ -64,6 +64,9 @@ const functions = getFunctions(app, 'asia-south1');
 export const callPushFilteredToSheet = httpsCallable(functions, 'pushFilteredToSheet');
 export const callEnrichContacts = httpsCallable(functions, 'enrichContacts');
 export const callSearchPeople = httpsCallable(functions, 'searchPeople');
+// Gemini proxy. The API key stays in Secret Manager — it must never be a
+// VITE_ var again, because Vite inlines those into the public bundle.
+export const callGeminiFn = httpsCallable(functions, 'callGemini');
 
 // IAM — PC committees and membership (functions/iam.js). All of these are
 // master-admin only, re-checked server-side against roles/{uid}.

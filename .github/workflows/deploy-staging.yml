@@ -22,7 +22,6 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          VITE_GEMINI_KEY: ${{ secrets.VITE_GEMINI_KEY }}
 
       - name: Deploy to Firebase (Staging)
         uses: FirebaseExtended/action-hosting-deploy@v0

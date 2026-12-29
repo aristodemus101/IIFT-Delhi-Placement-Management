@@ -1,25 +1,30 @@
 import { STAGE_TYPES } from './useOpportunities'
+import { callGeminiFn } from './firebase'
 import {
   CAMPUS_ENGAGEMENT_SUBTYPE_OPTIONS,
   normalizeActivityType,
   normalizeCampusEngagementSubtype,
 } from '../config/activityTaxonomy'
 
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${import.meta.env.VITE_GEMINI_KEY}`
-
+/**
+ * Every Gemini call goes through the `callGemini` Cloud Function.
+ *
+ * It must NOT be called directly from the browser. `VITE_GEMINI_KEY` is a Vite
+ * env var, so Vite inlines it as a LITERAL STRING into the public bundle —
+ * the key was extractable by anyone who loaded the site, and on 2026-12-15 it
+ * was drained (14,915 requests, 74.9M input tokens) until it hit HTTP 402.
+ *
+ * The key now lives only in Secret Manager. The callable requires a signed-in
+ * user with a role and enforces a per-user daily cap. Never reintroduce a
+ * `VITE_`-prefixed key here: anything VITE_ ships to the client by design.
+ */
 async function callGemini(prompt) {
-  const res = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 2048 },
-    }),
-  })
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`)
-  const data = await res.json()
-  const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
-  return raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
+  try {
+    const res = await callGeminiFn({ prompt })
+    return res?.data?.text || ''
+  } catch (err) {
+    throw new Error(err?.message || String(err))
+  }
 }
 
 export async function parseOpportunity(rawText) {

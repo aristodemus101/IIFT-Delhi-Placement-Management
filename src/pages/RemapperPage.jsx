@@ -266,12 +266,13 @@ export default function RemapperPage() {
   const doAutoMap = async () => {
     if (!companyCols.length || !cohortCols.length) return
     setAutoMapErr('')
-    const geminiKey = import.meta.env.VITE_GEMINI_KEY
+    // No key check here any more: the key lives in Secret Manager behind the
+    // callGemini function, so the client cannot know whether it is set. If the
+    // call fails for any reason the catch below falls back to keyword mapping,
+    // which is the same behaviour the old key-absent branch gave.
     setAutoMapping(true)
     try {
-      const result = geminiKey
-        ? await geminiAutoMap(companyCols, cohortCols)
-        : autoMapColumnsToRaw(companyCols, cohortCols)
+      const result = await geminiAutoMap(companyCols, cohortCols)
       setMappings(result)
       setStep(3)
     } catch (e) {
