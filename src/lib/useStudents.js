@@ -8,7 +8,13 @@ import { schemaDocIdForBatch } from './batch'
 
 // Read-only hook for student data.
 // All write operations (place, delete, import, etc.) go through PendingChangesContext.
-export function useStudents() {
+/**
+ * @param enabled  false keeps the hook mounted but opens NO listener. The
+ *   provider sits at the router root, so without this every page — About,
+ *   Approvals, Alum Base — paid for all 492 student documents. Pages that
+ *   genuinely read rows pass true; see StudentsContext.
+ */
+export function useStudents({ enabled = true } = {}) {
   const [students, setStudents] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -21,6 +27,8 @@ export function useStudents() {
   useEffect(() => {
     if (uid === undefined) return
     if (uid === null) { setStudents([]); setLoading(false); return }
+    // Not a route that reads rows: stay mounted, read nothing.
+    if (!enabled) { setLoading(false); return }
 
     // No orderBy — Firestore skips docs missing the ordered field, which drops legacy
     // student records. Sort client-side by _createdAt so all docs are always returned.
@@ -39,7 +47,7 @@ export function useStudents() {
       err => { console.error('Firestore error:', err); setLoading(false) }
     )
     return unsub
-  }, [uid])
+  }, [uid, enabled])
 
   return { students, loading }
 }

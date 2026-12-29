@@ -118,11 +118,43 @@ function RoleHome() {
   return <DashboardPage />
 }
 
+/**
+ * Routes whose pages read student ROWS (not just the sidebar tally).
+ *
+ * The students listener is shared app-wide, so without this gate every page
+ * load — /about, /approvals, /alum-base, /outreach, /tpo — paid for all 492
+ * student documents. Keep in step with the `useStudentsContext()` consumers:
+ * Dashboard ('/'), Roster, Placed, Activity, Admin, Analytics, Intel,
+ * Remapper. Layout reads the tally only and is deliberately absent.
+ */
+const STUDENT_ROW_ROUTES = [
+  '/roster', '/placed', '/activity', '/admin',
+  '/analytics', '/intel', '/remapper',
+]
+
+export function studentsNeeded(pathname) {
+  if (pathname === '/') return true   // Dashboard; no prefix test expresses this
+  return STUDENT_ROW_ROUTES.some(r => pathname === r || pathname.startsWith(r + '/'))
+}
+
+function AuthedShell() {
+  const { pathname } = useLocation()
+  return (
+    <AuthGate>
+      <StudentsProvider enabled={studentsNeeded(pathname)}>
+        <BatchProvider><SheetsSyncProvider><PendingChangesProvider>
+          <Layout />
+        </PendingChangesProvider></SheetsSyncProvider></BatchProvider>
+      </StudentsProvider>
+    </AuthGate>
+  )
+}
+
 function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginRoute />} />
-      <Route path="/" element={<AuthGate><StudentsProvider><BatchProvider><SheetsSyncProvider><PendingChangesProvider><Layout /></PendingChangesProvider></SheetsSyncProvider></BatchProvider></StudentsProvider></AuthGate>}>
+      <Route path="/" element={<AuthedShell />}>
         <Route index                element={<Suspense fallback={<FullSpinner />}><RoleHome /></Suspense>} />
         <Route path="roster"        element={<PageGate page="roster"><Suspense fallback={<FullSpinner />}><RosterPage /></Suspense></PageGate>} />
         <Route path="placed"        element={<PageGate page="placed"><Suspense fallback={<FullSpinner />}><PlacedPage /></Suspense></PageGate>} />

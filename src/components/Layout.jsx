@@ -111,6 +111,11 @@ export default function Layout() {
   }
   const courseAllLabel = 'All'
 
+  // `students` is only loaded on routes that read rows (see App.jsx). On the
+  // others it is [], which would render a confident "0 students" — a wrong
+  // number looks worse than no number, so the tally is hidden instead.
+  const statsAvailable = students.length > 0
+
   const scopedStats = useMemo(() => {
     const inScope = new Set(scopedCohorts)
     let summerPlaced = 0
@@ -276,7 +281,7 @@ export default function Layout() {
               )}
               {batchesLoading ? (
                 <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 6 }}>Loading…</div>
-              ) : (
+              ) : !statsAvailable ? null : (
                 <div style={{ fontSize: 11, color: 'var(--text-3)', lineHeight: 1.8, marginTop: 6, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
                   <span style={{ fontWeight: 700, color: 'var(--text-2)' }}>{scopedStats.total}</span> students
                   <div style={{ display: 'flex', gap: 10, marginTop: 2, flexWrap: 'wrap' }}>
