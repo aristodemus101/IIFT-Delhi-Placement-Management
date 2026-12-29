@@ -785,11 +785,20 @@ export const SHARD_FIELDS = [
   'domain', 'location', 'linkedin', 'rollNo', 'course',
   'hasPhone', 'hasEmail', 'oldRecord', 'unverified',
   'searchText', 'nameKey', 'companyKey',
+  // Everything mutable is sharded too, INCLUDING call state. The overlay
+  // then only covers alumni edited since the last rebuild (bounded by
+  // updatedAt), instead of everyone ever called — which would grow with the
+  // campaign until the saving vanished.
+  'manualPcIds', 'commentCount', 'callStatus', 'callCount', 'doNotContact',
 ]
 
-/** Fields that change during normal committee work; never trust a shard copy. */
+/**
+ * Fields the live overlay may OVERRIDE on a shard row. They are also sharded
+ * (see SHARD_FIELDS) — the overlay exists only to correct alumni edited since
+ * the last rebuild, so its size is bounded by edit rate, not corpus size.
+ */
 export const LIVE_FIELDS = [
-  'callStatus', 'callCount', 'doNotContact', 'commentCount', 'manualPcIds',
+  'callStatus', 'callCount', 'doNotContact',
 ]
 
 /** Default rows per shard. 463-byte rows x 400 = ~181 KiB, well under 1 MiB. */
@@ -840,11 +849,14 @@ export function mergeShards(shards, liveById = new Map()) {
       const live = liveById.get?.(row.id) || liveById[row.id] || null
       out.push({
         ...row,
-        callStatus:   live?.callStatus   ?? '',
-        callCount:    live?.callCount    ?? 0,
-        doNotContact: live?.doNotContact ?? false,
-        commentCount: live?.commentCount ?? 0,
-        manualPcIds:  live?.manualPcIds  ?? [],
+        // The shard value is the base; the overlay overrides it only for
+        // alumni edited since the rebuild. Defaults keep filterAlumni from
+        // ever seeing undefined.
+        callStatus:   live?.callStatus   ?? row.callStatus   ?? '',
+        callCount:    live?.callCount    ?? row.callCount    ?? 0,
+        doNotContact: live?.doNotContact ?? row.doNotContact ?? false,
+        commentCount: row.commentCount ?? 0,
+        manualPcIds:  row.manualPcIds  ?? [],
       })
     }
   }

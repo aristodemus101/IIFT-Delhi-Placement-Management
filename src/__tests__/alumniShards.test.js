@@ -60,9 +60,16 @@ describe('toShardRow — the allow-list', () => {
     }
   })
 
-  it('drops every live field', () => {
+  it('carries call state, so the overlay only needs recent edits', () => {
     const row = toShardRow(alum(1, { callStatus: 'reached', callCount: 3 }))
-    for (const f of LIVE_FIELDS) expect(row[f]).toBeUndefined()
+    expect(row.callStatus).toBe('reached')
+    expect(row.callCount).toBe(3)
+  })
+
+  it('drops fields that are neither static nor live', () => {
+    const row = toShardRow(alum(1, { updatedBy: 'uid-1', internalNote: 'x' }))
+    expect(row.updatedBy).toBeUndefined()
+    expect(row.internalNote).toBeUndefined()
   })
 
   it('REFUSES contact detail even when present on the record', () => {
@@ -149,18 +156,22 @@ describe('shardLeaksContact — the guard', () => {
 })
 
 describe('mergeShards — the live overlay', () => {
-  it('restores live fields from the overlay', () => {
+  it('overlay OVERRIDES the sharded call state for a recent edit', () => {
     const shards = buildShards([alum(1)])
     const live = new Map([['id-00001', {
-      callStatus: 'reached', callCount: 2,
-      doNotContact: true, commentCount: 4, manualPcIds: ['pc_1'],
+      callStatus: 'reached', callCount: 2, doNotContact: true,
     }]])
     const [row] = mergeShards(shards, live)
     expect(row.callStatus).toBe('reached')
     expect(row.callCount).toBe(2)
     expect(row.doNotContact).toBe(true)
-    expect(row.commentCount).toBe(4)
+  })
+
+  it('falls back to the sharded value when there is no overlay entry', () => {
+    const shards = buildShards([alum(1, { manualPcIds: ['pc_1'], commentCount: 4 })])
+    const [row] = mergeShards(shards, new Map())
     expect(row.manualPcIds).toEqual(['pc_1'])
+    expect(row.commentCount).toBe(4)
   })
 
   it('supplies documented defaults when an alum has no overlay', () => {
@@ -286,15 +297,19 @@ describe('parity: live fields drive filters through the overlay, not the shard',
     for (const r of dnc) expect(r.doNotContact).toBe(true)
   })
 
-  it('hasComments reflects live state', () => {
-    const withComments = filterAlumni(merged, { hasComments: true })
-    expect(withComments.length).toBeGreaterThan(0)
-    for (const r of withComments) expect(r.commentCount).toBeGreaterThan(0)
+  it('hasComments works off the sharded commentCount', () => {
+    const shardedWithComments = mergeShards(
+      buildShards(corpus(60, i => ({ commentCount: i % 3 }))), new Map())
+    const hits = filterAlumni(shardedWithComments, { hasComments: true })
+    expect(hits.length).toBeGreaterThan(0)
+    for (const r of hits) expect(r.commentCount).toBeGreaterThan(0)
   })
 
-  it('manualPcIds survives the overlay so invariant 15 holds', () => {
-    const owned = merged.filter(r => r.manualPcIds.includes('pc_a'))
-    expect(owned.length).toBe(30)
+  it('manualPcIds survives sharding so invariant 15 holds', () => {
+    const withPcs = mergeShards(
+      buildShards(corpus(50, i => ({ manualPcIds: i % 5 === 0 ? ['pc_a'] : [] }))),
+      new Map())
+    expect(withPcs.filter(r => r.manualPcIds.includes('pc_a')).length).toBe(10)
   })
 
   it('a live edit changes results WITHOUT regenerating shards', () => {

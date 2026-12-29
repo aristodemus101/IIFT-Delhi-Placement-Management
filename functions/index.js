@@ -806,3 +806,137 @@ exports.callGemini = onCall(
     return { text: raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim() }
   },
 )
+
+// ── Alum directory shards ────────────────────────────────────────────────────
+// Reading the directory costs 22,427 document reads. The same rows packed into
+// ~57 documents cost 57 — identical data, 393x cheaper, because Firestore
+// bills per document. Search stays exact: the client still holds every row.
+//
+// RECURSION SAFETY. This is the repo's first and only Firestore trigger, and a
+// trigger that writes to the collection it watches is the classic unbounded
+// cost bug. This one watches /alumni and writes ONLY to /alumDirectoryShards,
+// a different collection with no trigger of its own, so it cannot re-enter.
+// Never add a trigger on alumDirectoryShards.
+//
+// Regeneration is DEBOUNCED: a bulk edit of 22k alumni must not run 22k
+// rebuilds. The trigger only stamps a dirty marker; the scheduled job below
+// rebuilds at most once every 10 minutes, and only when something changed.
+const { onDocumentWritten } = require('firebase-functions/v2/firestore')
+const { onSchedule }        = require('firebase-functions/v2/scheduler')
+const shards                = require('./alumShards')
+
+const SHARD_COLL = 'alumDirectoryShards'
+const DIRTY_DOC  = 'config/alumShardState'
+
+/** Fields that live in a shard. A change to anything else need not rebuild. */
+function staticFieldsChanged(before, after) {
+  if (!before || !after) return true          // create or delete
+  for (const f of shards.SHARD_FIELDS) {
+    const a = before[f]
+    const b = after[f]
+    if (JSON.stringify(a) !== JSON.stringify(b)) return true
+  }
+  return false
+}
+
+exports.onAlumWritten = onDocumentWritten(
+  { region: 'asia-south1', document: 'alumni/{alumniId}' },
+  async (event) => {
+    const before = event.data?.before?.data() || null
+    const after  = event.data?.after?.data() || null
+
+    // Logging a call or toggling do-not-contact changes only LIVE fields,
+    // which the client reads off the alum doc. No rebuild needed — this is
+    // what keeps routine committee work from triggering 22k-doc rebuilds.
+    if (!staticFieldsChanged(before, after)) return
+
+    await getFirestore().doc(DIRTY_DOC).set(
+      { dirty: true, dirtiedAt: FieldValue.serverTimestamp() },
+      { merge: true },
+    )
+  },
+)
+
+exports.rebuildAlumShards = onSchedule(
+  { region: 'asia-south1', schedule: 'every 10 minutes', timeoutSeconds: 540, memory: '1GiB' },
+  async () => {
+    const db = getFirestore()
+    const stateRef = db.doc(DIRTY_DOC)
+    const state = await stateRef.get()
+    if (!state.exists || state.data()?.dirty !== true) return   // nothing to do
+
+    // A full rebuild reads all 22,427 alum documents, so it must not run back
+    // to back. A bulk import sets the dirty flag on every write; without this
+    // floor the job would rebuild every 10 minutes throughout, costing far
+    // more than the sharding saves.
+    const prev = state.data() || {}
+    if (!shards.mayRebuild(prev.builtAt?.toMillis?.() || 0)) return
+
+    // Clear the flag FIRST. A write arriving mid-rebuild re-sets it and is
+    // picked up next run, rather than being swallowed by this one.
+    await stateRef.set({ dirty: false }, { merge: true })
+
+    const snap = await db.collection('alumni').where('deleted', '!=', true).get()
+    const records = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    const built = shards.buildShards(records)
+
+    // REFUSE to publish an implausibly empty or shrunken corpus.
+    //
+    // Without this, a query that returned nothing — a transient fault, a
+    // rules change, every row matching `deleted` — would leave every existing
+    // shard id in `old` and the delete loop would wipe the published
+    // directory. Clients would fall back to the full 22k read: correct, but
+    // the saving gone and nobody alerted. A real deletion of >10% of alumni
+    // is an incident, so stopping and leaving the flag set is right either
+    // way.
+    const verdict = shards.shouldPublish(records.length, prev.alumCount || 0)
+    if (!verdict.ok) {
+      console.error(`REFUSING to publish (${verdict.reason}): ${prev.alumCount} -> ${records.length}`)
+      await stateRef.set({ dirty: true, lastError: verdict.reason }, { merge: true })
+      return
+    }
+
+    // Refuse to publish contact detail, whatever upstream did.
+    if (shards.shardLeaksContact(built)) {
+      console.error('REFUSING to write shards: contact field present')
+      await stateRef.set({ dirty: true, lastError: 'contact-leak' }, { merge: true })
+      return
+    }
+
+    const existing = await db.collection(SHARD_COLL).get()
+    const old = new Map(existing.docs.map((d) => [d.id, d.data()?.digest || '']))
+
+    let written = 0
+    let batch = db.batch()
+    let ops = 0
+    for (const shard of built) {
+      const id = `shard-${String(shard.index).padStart(4, '0')}`
+      const digest = shards.shardDigest(shard)
+      if (old.get(id) === digest) { old.delete(id); continue }  // unchanged
+      batch.set(db.collection(SHARD_COLL).doc(id), {
+        index: shard.index,
+        rows: shard.rows,
+        digest,
+        builtAt: FieldValue.serverTimestamp(),
+      })
+      old.delete(id)
+      written++
+      if (++ops >= 400) { await batch.commit(); batch = db.batch(); ops = 0 }
+    }
+    // Anything left in `old` is a shard the corpus no longer needs.
+    for (const staleId of old.keys()) {
+      batch.delete(db.collection(SHARD_COLL).doc(staleId))
+      if (++ops >= 400) { await batch.commit(); batch = db.batch(); ops = 0 }
+    }
+    if (ops > 0) await batch.commit()
+
+    await stateRef.set({
+      shardCount: built.length,
+      alumCount: records.length,
+      builtAt: FieldValue.serverTimestamp(),
+      lastError: FieldValue.delete(),
+    }, { merge: true })
+
+    console.log(`alum shards: ${records.length} alumni -> ${built.length} shards, ${written} written`)
+  },
+)

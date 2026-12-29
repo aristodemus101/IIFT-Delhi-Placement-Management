@@ -394,6 +394,23 @@ service cloud.firestore {
     // SOFT DELETE ONLY: `delete` is denied to everyone, including admin, so a
     // record can never be destroyed from a client. Removal sets deleted:true
     // via an update, which keeps assignments, comments and calls intact.
+    // Packed copies of the alum directory: ~57 documents holding the same
+    // rows as the 22,427 alum docs, so reading the directory costs 57 reads
+    // instead of 22,427. Firestore bills per document, not per row.
+    //
+    // Read scope is EXACTLY canReadAlumni() — the same gate as /alumni, so
+    // shards can never widen who sees the directory. They carry only static
+    // biographical fields; phone and email are excluded by an allow-list in
+    // functions/alumShards.js and stay in the gated contact subcollection.
+    //
+    // Client writes are denied outright: these are built by the
+    // rebuildAlumShards function alone. A client that could write them could
+    // forge directory rows.
+    match /alumDirectoryShards/{shardId} {
+      allow read:  if canReadAlumni();
+      allow write: if false;
+    }
+
     match /alumni/{alumniId} {
       allow read:   if canReadAlumni();
       allow create: if canWriteAlumni();

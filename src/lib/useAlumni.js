@@ -1,10 +1,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   collection, doc, query, where, onSnapshot, getDocs, getDoc,
-  setDoc, updateDoc, addDoc, deleteDoc, serverTimestamp, writeBatch,
+  setDoc, updateDoc, addDoc, deleteDoc, serverTimestamp, writeBatch, Timestamp,
 } from 'firebase/firestore'
 import { db, auth } from './firebase'
-import { overallCallStatus } from './alumni'
+import { overallCallStatus, mergeShards } from './alumni'
 
 /**
  * Alum Base data layer.
@@ -43,6 +43,7 @@ import { overallCallStatus } from './alumni'
  */
 
 const ALUMNI = 'alumni'
+const SHARDS = 'alumDirectoryShards'
 const COHORTS = 'alumCohorts'
 const COHORT_ASSIGNMENTS = 'alumCohortAssignments'
 const PCS = 'alumPcs'
@@ -86,6 +87,69 @@ export function clearAlumniCache() {
   notify()
 }
 
+/**
+ * Load the directory: ~57 shard documents + a small live overlay, instead of
+ * 22,427 alum documents. Firestore bills per DOCUMENT, so the same rows packed
+ * into fewer documents cost proportionally less. Search is unaffected — the
+ * client still holds every row.
+ *
+ * The overlay carries only the fields that change DURING a calling session
+ * (callStatus, callCount, doNotContact). It is queried, not fetched whole:
+ * only alumni someone has actually called or marked appear in it, so it is
+ * near-empty today and grows with use rather than with corpus size.
+ *
+ * FALLS BACK to the full collection read if no shards exist yet — the first
+ * deploy runs before the rebuild job has ever fired, and a directory that
+ * silently showed nothing would be far worse than one that costs more.
+ */
+async function loadDirectory() {
+  const shardSnap = await getDocs(collection(db, SHARDS))
+
+  if (shardSnap.empty) {
+    // No shards published yet. Read the real thing.
+    const snap = await getDocs(query(collection(db, ALUMNI), where('deleted', '!=', true)))
+    const out = new Array(snap.size)
+    let i = 0
+    snap.forEach((d) => { out[i++] = { id: d.id, ...d.data() } })
+    return out
+  }
+
+  const shards = shardSnap.docs
+    .map((d) => d.data())
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+
+  // Call state is ALSO sharded (the rebuild writes it), so the overlay only
+  // has to cover alumni edited SINCE the last rebuild — normally a handful,
+  // never more than ~30 minutes' work.
+  //
+  // Querying "everyone ever called" instead would grow with the campaign:
+  // at 50% called that is 11,271 reads and the saving halves; at 100% it
+  // disappears entirely. Bounding by updatedAt keeps the cost flat no matter
+  // how much calling has happened.
+  const liveById = new Map()
+  const since = shardSnap.docs.reduce((max, d) => {
+    const t = d.data()?.builtAt?.toMillis?.() || 0
+    return t > max ? t : max
+  }, 0)
+
+  if (since > 0) {
+    const recent = await getDocs(query(
+      collection(db, ALUMNI),
+      where('updatedAt', '>', Timestamp.fromMillis(since)),
+    ))
+    recent.forEach((d) => {
+      const v = d.data()
+      liveById.set(d.id, {
+        callStatus: v.callStatus ?? '',
+        callCount: v.callCount ?? 0,
+        doNotContact: v.doNotContact ?? false,
+      })
+    })
+  }
+
+  return mergeShards(shards, liveById)
+}
+
 async function fetchAlumni(uid) {
   if (cache.uid === uid && cache.rows) return cache.rows
   if (inflight) return inflight
@@ -94,10 +158,7 @@ async function fetchAlumni(uid) {
       // Soft-deleted records stay in Firestore (restore must bring back
       // comments and calls), so they are filtered out here rather than
       // deleted. '!=' needs the field present, so the seed always writes it.
-      const snap = await getDocs(query(collection(db, ALUMNI), where('deleted', '!=', true)))
-      const out = new Array(snap.size)
-      let i = 0
-      snap.forEach((d) => { out[i++] = { id: d.id, ...d.data() } })
+      const out = await loadDirectory()
       cache = { uid, rows: out, at: Date.now() }
       notify()
       return out
