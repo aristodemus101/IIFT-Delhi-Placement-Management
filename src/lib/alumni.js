@@ -745,3 +745,121 @@ export function bucketRows(buckets) {
       return { key, users, total }
     })
 }
+
+// ── Directory shards ─────────────────────────────────────────────────────────
+/**
+ * WHY SHARDS EXIST. Reading the directory meant 22,427 document reads, because
+ * Firestore bills per DOCUMENT and the page needs every row in memory (search
+ * is substring + multi-word + order-independent across six fields, which no
+ * Firestore query can express — see matchesQuery). Packing the same rows into
+ * ~57 documents costs 57 reads for identical data: a 393x cut with search,
+ * sort and filters completely untouched.
+ *
+ * WHY THE SPLIT. A naive snapshot would also freeze the fields the committee
+ * changes WHILE WORKING — logging a call, marking do-not-contact, reassigning
+ * an alum. Those drive `filterAlumni`, so a PC member would log a call and the
+ * "uncalled" filter would keep showing that person until the next
+ * regeneration, and two people on one cohort would hand each other stale
+ * lists. So:
+ *
+ *   STATIC  (sharded, regenerated)  name, company, role, batch, program,
+ *                                   campus, domain, location, searchText,
+ *                                   nameKey, companyKey, hasPhone, hasEmail,
+ *                                   linkedin, oldRecord — biographical facts
+ *                                   that do not change for a graduated alum.
+ *
+ *   LIVE    (read per-alum, normal) callStatus, callCount, doNotContact,
+ *                                   commentCount, manualPcIds — written during
+ *                                   routine calling work. These stay on the
+ *                                   alum doc and are read live.
+ *
+ * NEVER IN A SHARD: phone and email. They live in the `contact` subcollection
+ * that rules gate separately (invariants 13/14). buildSearchText already omits
+ * them, and SHARD_FIELDS below is an allow-list, so a new PII field cannot
+ * reach a shard by being added to the alum record.
+ */
+
+/** Allow-list. Anything not named here never enters a shard. */
+export const SHARD_FIELDS = [
+  'id', 'name', 'company', 'role', 'batch', 'program', 'campus',
+  'domain', 'location', 'linkedin', 'rollNo', 'course',
+  'hasPhone', 'hasEmail', 'oldRecord', 'unverified',
+  'searchText', 'nameKey', 'companyKey',
+]
+
+/** Fields that change during normal committee work; never trust a shard copy. */
+export const LIVE_FIELDS = [
+  'callStatus', 'callCount', 'doNotContact', 'commentCount', 'manualPcIds',
+]
+
+/** Default rows per shard. 463-byte rows x 400 = ~181 KiB, well under 1 MiB. */
+export const SHARD_SIZE = 400
+
+/** Strip an alum record down to the static fields a shard may carry. */
+export function toShardRow(record) {
+  const out = {}
+  for (const k of SHARD_FIELDS) {
+    const v = record?.[k]
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
+
+/**
+ * Split records into shard payloads. Sorted by id first so the sharding is
+ * DETERMINISTIC: the same corpus always produces the same shards, so a
+ * regeneration that changes nothing writes nothing.
+ */
+export function buildShards(records, { size = SHARD_SIZE } = {}) {
+  const rows = [...(records || [])]
+    .filter(r => r && r.id)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(toShardRow)
+
+  const shards = []
+  for (let i = 0; i < rows.length; i += size) {
+    shards.push({
+      index: shards.length,
+      rows: rows.slice(i, i + size),
+    })
+  }
+  return shards
+}
+
+/**
+ * Rebuild the directory from shards plus the live overlay.
+ *
+ * `liveById` maps alum id -> the LIVE_FIELDS for that alum. A row with no
+ * overlay entry gets the documented defaults rather than `undefined`, so
+ * filterAlumni never sees a missing field and silently drop rows.
+ */
+export function mergeShards(shards, liveById = new Map()) {
+  const out = []
+  for (const shard of shards || []) {
+    for (const row of shard?.rows || []) {
+      const live = liveById.get?.(row.id) || liveById[row.id] || null
+      out.push({
+        ...row,
+        callStatus:   live?.callStatus   ?? '',
+        callCount:    live?.callCount    ?? 0,
+        doNotContact: live?.doNotContact ?? false,
+        commentCount: live?.commentCount ?? 0,
+        manualPcIds:  live?.manualPcIds  ?? [],
+      })
+    }
+  }
+  return out
+}
+
+/** True if any shard row carries a field it must never hold. */
+export function shardLeaksContact(shards) {
+  const banned = ['phone', 'phones', 'email', 'emails', 'contact']
+  for (const shard of shards || []) {
+    for (const row of shard?.rows || []) {
+      for (const k of Object.keys(row)) {
+        if (banned.includes(k)) return true
+      }
+    }
+  }
+  return false
+}
