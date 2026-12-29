@@ -11,7 +11,7 @@ Project-level instructions for Claude Code. These override defaults.
 - **Stack:** React 18, React Router v6, Vite, Firebase (Auth, Firestore, Storage, Functions), PapaParse, XLSX, Lucide icons
 - **Auth:** Google Sign-In only. Allowlist-gated via `/config/authorizedUsers` in Firestore.
 - **Hosting:** Two environments — `localhost` / staging host → **staging** Firebase project; production domain → **production** Firebase project (auto-detected in `src/lib/firebase.js`)
-- **Gemini:** Used for column auto-mapping in the Remapper. Key in `.env.local` as `VITE_GEMINI_KEY` (gitignored).
+- **Gemini:** Column auto-mapping in the Remapper, plus Activity parsing. Calls go through the `callGemini` Cloud Function; the key is in **Secret Manager** as `GEMINI_API_KEY`. **Never a `VITE_` variable** — Vite inlines those into the public bundle, which is how the key was drained on 2026-12-15.
 
 ---
 
@@ -77,7 +77,7 @@ There are **two independent deploy tracks**. This split is the single most impor
 #### Track 1 — Frontend (automatic, via `.github/workflows/deploy-production.yml`)
 On every push to `main`, the pipeline:
 1. `npm ci`, then computes the next version tag by bumping the PATCH of the highest existing semver tag (e.g. `v1.1.9` → `v1.1.10`). It no longer hardcodes `v1.0.` and counts tags — that could never reach `v1.1`, and a hand-made minor tag inflated the count.
-2. `npm run build` — with `VITE_GEMINI_KEY` (GitHub secret), `VITE_APP_VERSION`, `VITE_APP_BUILD_DATE` injected. **VITE_GEMINI_KEY is a GitHub secret — never add it to the build command manually.**
+2. `npm run build` — with `VITE_APP_VERSION` and `VITE_APP_BUILD_DATE` injected. **No API key is injected at build time, ever.** Every `VITE_` value ships to the browser in cleartext, so a secret there is a published secret.
 3. Deploys `dist/` to production Hosting (`iiftd-pc.web.app`, project `placement-management-6133f`, channel `live`) using the **`FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MANAGEMENT_6133F`** GitHub secret (the service account `firebase init hosting:github` generated for the production project).
 4. Generates a changelog from commits since the last tag and creates the GitHub Release.
 
@@ -912,7 +912,7 @@ Logic in `src/lib/PendingChangesContext.jsx` → `parseSipColumns()` and `approv
 
 - Model: `gemini-2.5-flash` via REST
 - Used in `RemapperPage` for auto-mapping CSV headers to canonical columns
-- API key: `VITE_GEMINI_KEY` in `.env.local` (gitignored — never commit this file)
+- API key: `GEMINI_API_KEY` in **Secret Manager**, read only by the `callGemini` function. Set with `firebase functions:secrets:set GEMINI_API_KEY`. It must never be reintroduced as a `VITE_` variable or placed in `.env.local`.
 - Logic in `src/lib/gemini.js`
 
 ---

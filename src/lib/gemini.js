@@ -9,8 +9,8 @@ import {
 /**
  * Every Gemini call goes through the `callGemini` Cloud Function.
  *
- * It must NOT be called directly from the browser. `VITE_GEMINI_KEY` is a Vite
- * env var, so Vite inlines it as a LITERAL STRING into the public bundle —
+ * It must NOT be called directly from the browser. The key used to be a Vite
+ * env var, and Vite inlines those as LITERAL STRINGS into the public bundle —
  * the key was extractable by anyone who loaded the site, and on 2026-12-15 it
  * was drained (14,915 requests, 74.9M input tokens) until it hit HTTP 402.
  *

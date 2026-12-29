@@ -111,7 +111,10 @@ The dev server runs at `http://localhost:5173` and automatically connects to the
 Create a `.env.local` file in the project root (this file is gitignored — never commit it):
 
 ```
-VITE_GEMINI_KEY=your_gemini_api_key_here
+# NO Gemini key here. Anything prefixed VITE_ is COMPILED INTO THE PUBLIC
+# BUNDLE by Vite and is readable by every visitor. The Gemini key lives in
+# Secret Manager behind the callGemini Cloud Function:
+#   firebase functions:secrets:set GEMINI_API_KEY
 ```
 
 Get the Gemini API key from the team lead. The Firebase config is hardcoded in `src/lib/firebase.js` — no env vars needed for Firebase.
@@ -145,7 +148,6 @@ The CI/CD pipeline requires three secrets set in **GitHub → Settings → Secre
 |---|---|
 | `FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MANAGEMENT_6133F` | Service account JSON for the **production** project. The name is derived from the project id — `deploy-production.yml` references it exactly, so renaming it breaks the deploy. |
 | `FIREBASE_SERVICE_ACCOUNT_PLACEMENT_MGMT_STAGING` | Service account JSON for the **staging** project. |
-| `VITE_GEMINI_KEY` | The Gemini API key. Injected at build time — never add it to a build command by hand. |
 
 If the **Build** step passes but **Deploy** fails with `PERMISSION_DENIED` on
 `firebasehosting.googleapis.com`, the service account lost access. Run
@@ -301,7 +303,7 @@ different things.
 
 ### Update the Gemini API key
 1. Update `.env.local` locally (for dev)
-2. Update the `VITE_GEMINI_KEY` secret in GitHub (for CI builds)
+2. Rotate the Gemini key with `firebase functions:secrets:set GEMINI_API_KEY`, then redeploy `callGemini`. It is NOT a GitHub secret and must never become a `VITE_` variable.
 3. Push any commit to trigger a rebuild — the new key will be baked in
 
 ---
