@@ -29,16 +29,63 @@ export function pageWindow(current, total, maxButtons = 10) {
 }
 
 // Group contacts by company → [{ company, count, contacts }], sorted by count desc.
-export function groupByCompany(contacts) {
+export function groupByCompany(contacts, { sort = 'count' } = {}) {
   const map = new Map()
   for (const c of contacts) {
     const key = (c.company || '').trim() || 'Unknown company'
     if (!map.has(key)) map.set(key, [])
     map.get(key).push(c)
   }
-  return [...map.entries()]
+  const groups = [...map.entries()]
     .map(([company, list]) => ({ company, count: list.length, contacts: list }))
-    .sort((a, b) => b.count - a.count || a.company.localeCompare(b.company))
+
+  // 'count' is the original order and stays the default: the page's main
+  // question is "who do we know most people at". 'name' is for the other
+  // question — "do we know anyone at Tata" — which a 3,422-row list sorted by
+  // count cannot answer without scrolling all of it.
+  if (sort === 'name') {
+    return groups.sort((a, b) => a.company.localeCompare(b.company, 'en', { sensitivity: 'base' }))
+  }
+  return groups.sort((a, b) => b.count - a.count || a.company.localeCompare(b.company))
+}
+
+// The bucket a company name falls into for the A-Z strip.
+//
+// Leading punctuation and quotes are skipped so "(Tata)" files under T, and
+// anything that does not start with a Latin letter lands in '#' — digits
+// ("3M", "24/7"), CJK, Cyrillic and the "Unknown company" placeholder. Without
+// the '#' bucket those rows would be unreachable from the strip.
+export function companyInitial(company) {
+  const s = String(company == null ? '' : company)
+  for (const ch of s) {
+    if (/[A-Za-z]/.test(ch)) return ch.toUpperCase()
+    if (/[0-9]/.test(ch)) return '#'
+    // keep scanning past brackets, quotes, dots and whitespace
+    if (/[\s(){}\[\]'"“”‘’.\-–—&/\\*+#@!?,:;_]/.test(ch)) continue
+    return '#'
+  }
+  return '#'
+}
+
+// Which initials actually have companies, in display order, with counts.
+// Only letters that exist are offered — a strip of 27 buttons where 9 lead to
+// an empty list is a worse affordance than no strip.
+export function companyInitials(groups) {
+  const counts = new Map()
+  for (const g of groups || []) {
+    const k = companyInitial(g.company)
+    counts.set(k, (counts.get(k) || 0) + 1)
+  }
+  const letters = [...counts.keys()].filter(k => k !== '#').sort()
+  const out = letters.map(k => ({ initial: k, count: counts.get(k) }))
+  if (counts.has('#')) out.push({ initial: '#', count: counts.get('#') })
+  return out
+}
+
+// Narrow groups to one initial. A null/empty initial means "all".
+export function filterByInitial(groups, initial) {
+  if (!initial) return groups || []
+  return (groups || []).filter(g => companyInitial(g.company) === initial)
 }
 
 // Per-extractor tally → [{ email, label, count }], sorted by count desc.

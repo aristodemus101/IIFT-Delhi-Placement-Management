@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  groupByCompany, tallyByExtractor, contactsToExportRows, pageWindow,
+  groupByCompany, companyInitial, companyInitials, filterByInitial,
+  tallyByExtractor, contactsToExportRows, pageWindow,
   tallyPhoneRevealsToday, budgetSeverity,
 } from '../lib/outreachStats'
 
@@ -200,5 +201,102 @@ describe('budgetSeverity', () => {
   it('does not divide by zero when there is no budget', () => {
     expect(budgetSeverity(0, 0)).toBe('ok')
     expect(budgetSeverity(10, 0)).toBe('ok')
+  })
+})
+
+// ── By-company sort + A-Z strip ──────────────────────────────────────────────
+// 3,422 companies sorted by contact count can be searched but not browsed:
+// there was no way to answer "do we know anyone at Tata" without scrolling the
+// whole list. These back the sort toggle and the letter strip.
+describe('groupByCompany — sort', () => {
+  const contacts = [
+    { company: 'Zomato' }, { company: 'Zomato' }, { company: 'Zomato' },
+    { company: 'Accenture' }, { company: 'Accenture' },
+    { company: 'tata motors' },
+  ]
+
+  it('defaults to count order, which is the original behaviour', () => {
+    const g = groupByCompany(contacts)
+    expect(g.map(x => x.company)).toEqual(['Zomato', 'Accenture', 'tata motors'])
+  })
+
+  it('sorts A-Z case-insensitively when asked', () => {
+    const g = groupByCompany(contacts, { sort: 'name' })
+    expect(g.map(x => x.company)).toEqual(['Accenture', 'tata motors', 'Zomato'])
+  })
+
+  it('keeps the same groups and counts whichever sort is used', () => {
+    const a = groupByCompany(contacts)
+    const b = groupByCompany(contacts, { sort: 'name' })
+    expect(b.length).toBe(a.length)
+    const byName = (g) => Object.fromEntries(g.map(x => [x.company, x.count]))
+    expect(byName(b)).toEqual(byName(a))
+  })
+})
+
+describe('companyInitial', () => {
+  it('uses the first letter, uppercased', () => {
+    expect(companyInitial('Accenture')).toBe('A')
+    expect(companyInitial('zomato')).toBe('Z')
+  })
+
+  it('skips leading punctuation so "(Tata)" files under T', () => {
+    expect(companyInitial('(Tata)')).toBe('T')
+    expect(companyInitial('  "Infosys"')).toBe('I')
+    expect(companyInitial('.NET Solutions')).toBe('N')
+  })
+
+  it('buckets digits and non-Latin names under # so they stay reachable', () => {
+    expect(companyInitial('3M')).toBe('#')
+    expect(companyInitial('24/7 Ai')).toBe('#')
+    expect(companyInitial('日立')).toBe('#')
+    expect(companyInitial('Unknown company')).toBe('U')
+  })
+
+  it('never throws on empty or nullish input', () => {
+    expect(companyInitial('')).toBe('#')
+    expect(companyInitial(null)).toBe('#')
+    expect(companyInitial(undefined)).toBe('#')
+  })
+})
+
+describe('companyInitials', () => {
+  const groups = [
+    { company: 'Accenture' }, { company: 'Amazon' }, { company: 'Zomato' }, { company: '3M' },
+  ]
+
+  it('offers only letters that have companies', () => {
+    expect(companyInitials(groups).map(i => i.initial)).toEqual(['A', 'Z', '#'])
+  })
+
+  it('counts companies per letter', () => {
+    expect(companyInitials(groups).find(i => i.initial === 'A').count).toBe(2)
+  })
+
+  it('always sorts # last, after the letters', () => {
+    const out = companyInitials(groups)
+    expect(out[out.length - 1].initial).toBe('#')
+  })
+
+  it('returns nothing for an empty or missing list', () => {
+    expect(companyInitials([])).toEqual([])
+    expect(companyInitials(undefined)).toEqual([])
+  })
+})
+
+describe('filterByInitial', () => {
+  const groups = [{ company: 'Accenture' }, { company: 'Amazon' }, { company: 'Zomato' }]
+
+  it('narrows to one letter', () => {
+    expect(filterByInitial(groups, 'A').map(g => g.company)).toEqual(['Accenture', 'Amazon'])
+  })
+
+  it('treats a null initial as "all", so clearing the filter restores the list', () => {
+    expect(filterByInitial(groups, null)).toHaveLength(3)
+    expect(filterByInitial(groups, '')).toHaveLength(3)
+  })
+
+  it('returns an empty list for a letter with no companies, never everything', () => {
+    expect(filterByInitial(groups, 'Q')).toEqual([])
   })
 })

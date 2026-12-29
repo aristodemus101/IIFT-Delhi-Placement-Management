@@ -8,7 +8,7 @@ import {
 } from '../lib/useOutreach'
 import { Sparkles, Mail, Phone, MapPin, ExternalLink, Copy, Check, AlertTriangle, Building2, Search as SearchIcon, Link2, UserCheck, Download, ChevronDown, ChevronRight, Users, Star, Bookmark } from 'lucide-react'
 import { exportToExcel } from '../lib/csv'
-import { groupByCompany, contactsToExportRows, pageWindow, tallyPhoneRevealsToday, budgetSeverity } from '../lib/outreachStats'
+import { groupByCompany, companyInitials, filterByInitial, contactsToExportRows, pageWindow, tallyPhoneRevealsToday, budgetSeverity } from '../lib/outreachStats'
 import CollapsibleCard from '../components/CollapsibleCard'
 import { useRoles } from '../lib/useRoles'
 import { useCompanyOwners } from '../lib/useCompanyOwner'
@@ -48,6 +48,9 @@ export default function OutreachPage() {
   const [importantOnly, setImportantOnly] = useState(false)
   const [view, setView] = useState('contacts') // 'contacts' | 'company'
   const [expandedCompany, setExpandedCompany] = useState(null)
+  // By-company view: sort order and the A-Z letter filter.
+  const [companySort, setCompanySort] = useState('count')
+  const [companyInitialFilter, setCompanyInitialFilter] = useState(null)
 
   // People-search state
   const [searchTitle, setSearchTitle] = useState('')
@@ -150,7 +153,24 @@ export default function OutreachPage() {
   }, [contacts])
 
   // Company grouping + per-extractor tally (respect the active search filter).
-  const companyGroups = useMemo(() => groupByCompany(filteredContacts), [filteredContacts])
+  const companyGroups = useMemo(
+    () => groupByCompany(filteredContacts, { sort: companySort }),
+    [filteredContacts, companySort],
+  )
+  // Letters are derived from ALL groups, not the filtered ones, so the strip
+  // does not rearrange itself as you click through it.
+  const initials = useMemo(() => companyInitials(companyGroups), [companyGroups])
+  const visibleCompanyGroups = useMemo(
+    () => filterByInitial(companyGroups, companyInitialFilter),
+    [companyGroups, companyInitialFilter],
+  )
+  // A letter that no longer exists after a search would strand the list on an
+  // empty page with no way back, so clear it.
+  useEffect(() => {
+    if (companyInitialFilter && !initials.some(i => i.initial === companyInitialFilter)) {
+      setCompanyInitialFilter(null)
+    }
+  }, [initials, companyInitialFilter])
 
   const exportContacts = () => {
     const rows = contactsToExportRows(filteredContacts)
@@ -633,11 +653,53 @@ export default function OutreachPage() {
         ) : (
           /* By-company view: company rows with counts; click to expand contacts */
           <>
-            <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-              {companyGroups.length} compan{companyGroups.length === 1 ? 'y' : 'ies'} · {filteredContacts.length} contacts
+            {/* Sort + A-Z strip. 3,422 companies sorted by contact count can
+                only be searched, never browsed — there was no way to answer
+                "do we know anyone at Tata" short of scrolling the whole list. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => setCompanySort('count')}
+                  aria-pressed={companySort === 'count'}
+                  style={sortPill(companySort === 'count')}
+                >Most contacts</button>
+                <button
+                  type="button"
+                  onClick={() => setCompanySort('name')}
+                  aria-pressed={companySort === 'name'}
+                  style={sortPill(companySort === 'name')}
+                >A–Z</button>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
+                {companyInitialFilter
+                  ? <>{visibleCompanyGroups.length} of {companyGroups.length} companies</>
+                  : <>{companyGroups.length} compan{companyGroups.length === 1 ? 'y' : 'ies'} · {filteredContacts.length} contacts</>}
+              </div>
             </div>
+
+            {initials.length > 1 && (
+              <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => setCompanyInitialFilter(null)}
+                  aria-pressed={companyInitialFilter === null}
+                  style={letterPill(companyInitialFilter === null)}
+                >All</button>
+                {initials.map(({ initial, count }) => (
+                  <button
+                    key={initial}
+                    type="button"
+                    onClick={() => setCompanyInitialFilter(companyInitialFilter === initial ? null : initial)}
+                    aria-pressed={companyInitialFilter === initial}
+                    title={`${count} compan${count === 1 ? 'y' : 'ies'}`}
+                    style={letterPill(companyInitialFilter === initial)}
+                  >{initial}</button>
+                ))}
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {companyGroups.map(g => {
+              {visibleCompanyGroups.map(g => {
                 const open = expandedCompany === g.company
                 return (
                   <div key={g.company} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', overflow: 'hidden' }}>
@@ -1019,6 +1081,27 @@ const modePill = {
   background: 'var(--surface)', color: 'var(--text-2)', fontFamily: 'var(--font-sans)',
 }
 const modePillActive = { background: 'var(--accent-bg)', color: 'var(--accent-dark)', border: '1px solid color-mix(in srgb, var(--accent) 50%, transparent)' }
+
+// Sort toggle in the by-company view. Reuses the modePill shape so it reads as
+// the same family of control as the All contacts / By company / SPOC tabs.
+const sortPill = (active) => ({
+  ...modePill,
+  padding: '4px 10px',
+  fontSize: 12,
+  ...(active ? modePillActive : {}),
+})
+
+// One letter of the A-Z strip. Deliberately small and square: there can be 27
+// of these, and they are a navigation aid rather than primary controls.
+const letterPill = (active) => ({
+  minWidth: 24, height: 24, padding: '0 5px',
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+  borderRadius: 6, cursor: 'pointer', fontFamily: 'var(--font-sans)',
+  fontSize: 11.5, fontWeight: active ? 700 : 500,
+  border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+  background: active ? 'var(--accent-bg)' : 'var(--surface)',
+  color: active ? 'var(--accent-dark)' : 'var(--text-2)',
+})
 
 const fieldLabel = { display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }
 const fieldInput = {
