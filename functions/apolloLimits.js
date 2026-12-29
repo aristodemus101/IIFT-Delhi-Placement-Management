@@ -144,6 +144,28 @@ function resolveCompany(person) {
   return ''
 }
 
+// Resolve the employer's INDUSTRY from an Apollo person, same fallback shape as
+// resolveCompany. Apollo returns this on the organization/account object; the
+// enrichment used to read only `.name` off it and drop the rest.
+//
+// Returned verbatim, NOT mapped onto the Intel sector taxonomy (BFSI,
+// Consulting, FMCG...). Apollo's vocabulary is its own ("information
+// technology & services", "financial services"), and inventing a mapping here
+// would silently assert equivalences nobody has reviewed. Store the truth;
+// decide how to present it later.
+//
+// Empty string when Apollo has nothing — never a guess from the company name.
+function resolveIndustry(person) {
+  if (!person) return ''
+  if (person.organization?.industry) return String(person.organization.industry).trim()
+  if (person.account?.industry) return String(person.account.industry).trim()
+  const hist = Array.isArray(person.employment_history) ? person.employment_history : []
+  const current = hist.find(h => h && h.current) || hist[0]
+  if (current?.organization_industry) return String(current.organization_industry).trim()
+  if (person.industry) return String(person.industry).trim()
+  return ''
+}
+
 // Build an Apollo query string. Array values become repeated key[]=v pairs
 // (Apollo's required form); empty/nullish values are skipped. Apollo's search
 // endpoints take all params in the query string, not a JSON body.
@@ -186,6 +208,7 @@ module.exports = {
   checkHourlyRate,
   estimateCredits,
   resolveCompany,
+  resolveIndustry,
   cleanTitle,
   apolloQuery,
 }

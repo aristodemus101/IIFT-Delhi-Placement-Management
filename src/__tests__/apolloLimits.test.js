@@ -4,7 +4,7 @@ import limits from '../../functions/apolloLimits.js'
 const {
   normalizeLinkedinUrl, looksLikeLinkedinUrl, dedupeAndValidate,
   checkPerCallCaps, checkDailyPhoneBudget, checkHourlyRate, estimateCredits,
-  resolveCompany, cleanTitle, apolloQuery,
+  resolveCompany, resolveIndustry, cleanTitle, apolloQuery,
   MAX_PEOPLE_PER_CALL, MAX_PHONE_REVEALS_PER_CALL, MAX_APOLLO_CALLS_PER_HOUR,
   DEFAULT_DAILY_PHONE_BUDGET,
   checkPerUserPhoneBudget, DEFAULT_DAILY_PHONE_PER_USER,
@@ -158,6 +158,51 @@ describe('estimateCredits', () => {
 
   it('handles email-only (no phones)', () => {
     expect(estimateCredits(5, 0)).toEqual({ email: 5, phoneWorstCase: 0, totalWorstCase: 5 })
+  })
+})
+
+// ─── resolveIndustry ─────────────────────────────────────────────────────────
+// Apollo always returned an industry on the organization object; the
+// enrichment read only `.name` and dropped it, which is why outreach contacts
+// have no sector. Mirrors resolveCompany's fallback order.
+describe('resolveIndustry', () => {
+  it('reads the current organisation first', () => {
+    expect(resolveIndustry({ organization: { name: 'Vitol', industry: 'oil & energy' } }))
+      .toBe('oil & energy')
+  })
+
+  it('falls back to account, then employment history, then a bare field', () => {
+    expect(resolveIndustry({ account: { industry: 'banking' } })).toBe('banking')
+    expect(resolveIndustry({
+      employment_history: [{ current: true, organization_industry: 'logistics' }],
+    })).toBe('logistics')
+    expect(resolveIndustry({ industry: 'retail' })).toBe('retail')
+  })
+
+  it('prefers the CURRENT employer over an earlier one', () => {
+    expect(resolveIndustry({
+      employment_history: [
+        { current: false, organization_industry: 'old sector' },
+        { current: true, organization_industry: 'current sector' },
+      ],
+    })).toBe('current sector')
+  })
+
+  it('returns an empty string rather than guessing when Apollo has nothing', () => {
+    expect(resolveIndustry({ organization: { name: 'Acme' } })).toBe('')
+    expect(resolveIndustry({})).toBe('')
+    expect(resolveIndustry(null)).toBe('')
+    expect(resolveIndustry(undefined)).toBe('')
+  })
+
+  it('trims whitespace and coerces non-strings', () => {
+    expect(resolveIndustry({ organization: { industry: '  staffing  ' } })).toBe('staffing')
+    expect(resolveIndustry({ organization: { industry: 123 } })).toBe('123')
+  })
+
+  it('never infers an industry from the company name', () => {
+    // "Tata Steel" must not become "steel" — only Apollo's own value counts.
+    expect(resolveIndustry({ organization: { name: 'Tata Steel' } })).toBe('')
   })
 })
 

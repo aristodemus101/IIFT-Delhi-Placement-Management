@@ -431,6 +431,7 @@ exports.enrichContacts = onCall(
       if (thisWantsPhone) phoneRequested++
 
       const company = resolveCompany(person)
+      const industry = limits.resolveIndustry(person)
       const title = limits.cleanTitle(person, company)
       // Prefer the real LinkedIn URL from the enrichment result; fall back to
       // the input URL for url-targets. Store the normalized form for dedup.
@@ -446,6 +447,12 @@ exports.enrichContacts = onCall(
         name: person.name || [person.first_name, person.last_name].filter(Boolean).join(' ') || '',
         title,
         company,
+        // Apollo's own industry string, stored verbatim. The response always
+        // carried this; the code read only organization.name and dropped it.
+        // Blank for contacts enriched before this shipped — it populates going
+        // forward rather than being backfilled, since re-enriching costs
+        // credits against the daily budget.
+        industry,
         email,
         phone: '',
         phoneStatus,
