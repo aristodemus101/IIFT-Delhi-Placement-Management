@@ -11,7 +11,7 @@ import { softDeleteIntel } from '../lib/intel'
 import { lookupCompany } from '../lib/companyMatch'
 import { useCompanyLinks } from '../lib/useCompanyLinks'
 import { useCompanyOwners, ownerFor } from '../lib/useCompanyOwner'
-import { PageHeader, Btn, Badge, Spinner, Input, Select } from '../components/UI'
+import { PageHeader, Btn, Badge, Spinner, Input, Select, SkeletonRows, LoadingStatus } from '../components/UI'
 import {
   Upload, Plus, List, LayoutGrid, Columns, Search,
   AlertTriangle, CheckCircle, TrendingUp, Building2, ChevronDown, X, RotateCw, Users, Star,
@@ -150,6 +150,15 @@ export function IntelFilterControls({
           {linkLoading && linksOn ? <InlineSpinner /> : <Users size={13} />}
           Show who we know
         </button>
+        {/* This toggle fetches the outreach contacts and the full alumni
+            directory — ~31,000 documents — so it can take seconds on a cold
+            load. The spinner in the button alone did not say that anything
+            large was underway. */}
+        {linksOn && linkLoading && (
+          <LoadingStatus style={{ marginBottom: 0, fontSize: 12 }}>
+            Matching against contacts and alumni…
+          </LoadingStatus>
+        )}
         {/* Only offered once the counts exist — narrowing by data that has
             not loaded would silently show an empty page. */}
         {linksOn && !linkLoading && (
@@ -798,8 +807,9 @@ export default function IntelPage() {
       {/* Main content */}
       <div ref={pageContentRef} className="page-content" style={{ flex: 1, overflow: 'auto', padding: viewMode === VIEW.TABLE ? 0 : '20px 24px' }}>
         {loading ? (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-            <Spinner />
+          <div style={{ padding: viewMode === VIEW.TABLE ? '14px 20px' : 0 }}>
+            <LoadingStatus>Loading recruiter intel…</LoadingStatus>
+            <SkeletonRows rows={12} cols={6} />
           </div>
         ) : records.length === 0 ? (
           <EmptyState canUpload={canUpload} onUpload={() => setUploadOpen(true)} onAdd={() => setEditRecord({})} canWrite={canWrite} />
@@ -1106,9 +1116,14 @@ function BenchmarkColumn({ title, count, shown, color, description, companies, o
  */
 function CrossSourceRescue({ loading, rescue, query, onOpen }) {
   if (loading) {
+    // This waits on the outreach contacts AND the whole alumni directory
+    // (~31,000 documents). A bare spinner gave no clue why it was slow.
     return (
-      <div style={{ marginTop: 18, display: 'flex', justifyContent: 'center' }}>
+      <div style={{ marginTop: 18, textAlign: 'center' }}>
         <Spinner />
+        <LoadingStatus style={{ marginBottom: 0 }}>
+          Checking contacts and the alumni directory…
+        </LoadingStatus>
       </div>
     )
   }

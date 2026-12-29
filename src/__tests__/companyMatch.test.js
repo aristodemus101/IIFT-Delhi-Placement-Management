@@ -38,7 +38,13 @@ describe('canonCompany', () => {
     expect(canonCompany('Accenture Solutions Pvt Ltd')).toBe('ACCENTURE SOLUTIONS')
   })
 
-  it('canonCompany is idempotent', () => {
+  // NOT a general property — canonCompany is NOT idempotent. It re-strips a
+  // descriptive suffix that the first pass left behind:
+  //   canon('L&T Technology Services') = 'L AND T TECHNOLOGY' -> 'L AND T'
+  // This case is pinned in benchmarkIndex.test.js. The names below are the ones
+  // where idempotence DOES hold, which is the common case and worth keeping
+  // green; do not read this test as a guarantee for arbitrary input.
+  it('canonCompany is idempotent for these names (not in general)', () => {
     const names = [
       'Procter & Gamble', 'J.P. Morgan', 'ITC Limited', 'Boston Consulting Group',
       'Accenture Solutions Pvt Ltd', 'Bain & Company', 'Tata Consultancy Services',

@@ -13,7 +13,7 @@ import { where } from 'firebase/firestore'
 import { db } from './firebase'
 import { useCachedCollection } from './firestoreCache'
 import { normalizeId } from './intel'
-import { matchTier } from './companyMatch'
+import { buildBenchmarkIndex, matchesBenchmark } from './companyMatch'
 
 const INTEL_CONSTRAINTS = [where('_deleted', '==', false)]
 
@@ -43,18 +43,23 @@ const INTEL_CONSTRAINTS = [where('_deleted', '==', false)]
 // @param record         an intel record (recruiterName / alias)
 // @param iiftNames      raw company names placed at IIFT in the window
 // @returns 'at_iift' | 'gap'
-export function classifyIiftStatus(record, iiftNames) {
-  if (!record || !iiftNames || iiftNames.length === 0) return 'gap'
-  const matched = iiftNames.some(
-    iiftName => isBenchmarkMatch(record.recruiterName, iiftName)
-             || isBenchmarkMatch(record.alias, iiftName)
-  )
-  return matched ? 'at_iift' : 'gap'
-}
+// Accepts EITHER a plain array of names or a prebuilt benchmark index. The
+// array form is the original signature and is kept deliberately: intel.test.js
+// and pipeline.test.js both call this with an array, and a caller classifying
+// one record should not have to know an index type exists. Classifying MANY
+// records should build the index once and pass it in — that is what useIntel
+// does, and it is the whole performance win.
+export function classifyIiftStatus(record, iiftNamesOrIndex) {
+  if (!record || !iiftNamesOrIndex) return 'gap'
 
-function isBenchmarkMatch(a, b) {
-  const tier = matchTier(a, b)
-  return tier === 'exact' || tier === 'high'
+  const index = Array.isArray(iiftNamesOrIndex)
+    ? (iiftNamesOrIndex.length === 0 ? null : buildBenchmarkIndex(iiftNamesOrIndex))
+    : iiftNamesOrIndex
+  if (!index || index.size === 0) return 'gap'
+
+  const matched = matchesBenchmark(index, record.recruiterName)
+                || matchesBenchmark(index, record.alias)
+  return matched ? 'at_iift' : 'gap'
 }
 
 export function useIntel({ students = [] } = {}) {
@@ -98,9 +103,16 @@ export function useIntel({ students = [] } = {}) {
   }, [students])
 
   // ── Attach IIFT status to each intel record ───────────────────────────────
+  // Built ONCE per placed-name list, not once per record. Rebuilding it inside
+  // the map would reintroduce the whole cost this index exists to remove.
+  const iiftIndex = useMemo(
+    () => buildBenchmarkIndex(iiftPlacedNames),
+    [iiftPlacedNames],
+  )
+
   const enriched = useMemo(
-    () => records.map(r => ({ ...r, _iiftStatus: classifyIiftStatus(r, iiftPlacedNames) })),
-    [records, iiftPlacedNames],
+    () => records.map(r => ({ ...r, _iiftStatus: classifyIiftStatus(r, iiftIndex) })),
+    [records, iiftIndex],
   )
 
   // ── Derived filter options ─────────────────────────────────────────────────
