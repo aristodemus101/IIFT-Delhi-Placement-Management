@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import {
   collection, query, orderBy, where, onSnapshot, doc,
-  writeBatch, serverTimestamp, updateDoc,
+  writeBatch, serverTimestamp, updateDoc, Timestamp,
 } from 'firebase/firestore'
 import { db, auth, callEnrichContacts, callSearchPeople } from './firebase'
 import { useLiveCollection } from './firestoreCache'
@@ -60,9 +60,15 @@ export function useApolloEnrichLog() {
       // Single-field equality only (auto-indexed) — no composite index needed.
       // apollo_enrich entries store their time in `at`, which differs from the
       // existing (type, appliedAt) audit index, so we sort client-side instead.
+      // Bounded on purpose. /auditLog is append-only and never pruned, so an
+      // unbounded query here reads every apollo_enrich entry ever written and
+      // gets more expensive forever. The panel only shows recent spend, so a
+      // 90-day window is all it needs.
+      const since = Timestamp.fromMillis(Date.now() - 90 * 24 * 60 * 60 * 1000)
       const q = query(
         collection(db, 'auditLog'),
         where('type', '==', 'apollo_enrich'),
+        where('at', '>=', since),
       )
       unsub = onSnapshot(q, snap => {
         const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }))
