@@ -65,10 +65,24 @@ const subscribers = new Set()
 
 const notify = () => { for (const fn of subscribers) fn() }
 
-/** Drop the cache — used on sign-out and by an explicit refresh. */
+/**
+ * Drop the cache — used on sign-out and by an explicit refresh.
+ *
+ * Also closes the live listeners in `liveCache`. That Map was previously never
+ * cleared on sign-out, so its streams outlived the session: a cost leak, and a
+ * second user on the same browser could be served the first one's rows.
+ */
 export function clearAlumniCache() {
   cache = { uid: null, rows: null, at: 0 }
   inflight = null
+  for (const e of liveCache.values()) {
+    if (e.unsub) e.unsub()
+    if (e.snap) e.snap()
+    e.snap = null
+    e.rows = null
+    e.subs.forEach((f) => f())
+  }
+  liveCache.clear()
   notify()
 }
 
@@ -176,7 +190,17 @@ function useLiveCollection(path, { enabled = true } = {}) {
 
     if (!e.unsub) {
       e.unsub = auth.onAuthStateChanged((u) => {
-        if (!u) { e.rows = []; e.loading = false; e.subs.forEach((f) => f()); return }
+        if (!u) {
+          if (e.snap) { e.snap(); e.snap = null }
+          e.uid = null
+          e.rows = []; e.loading = false; e.subs.forEach((f) => f()); return
+        }
+        // onAuthStateChanged re-fires on silent token refresh. Without this
+        // guard every refresh opened another listener on the same path and
+        // re-billed its initial sync. See firestoreCache.js for the same fix.
+        if (e.snap && e.uid === u.uid) return
+        if (e.snap) { e.snap(); e.snap = null }
+        e.uid = u.uid
         e.snap = onSnapshot(
           collection(db, path),
           (snap) => {

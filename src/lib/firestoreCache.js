@@ -49,9 +49,23 @@ const cached = new Map()  // path -> { rows, err, subs:Set, at, uid, inflight }
 
 const notify = (e) => { for (const fn of e.subs) fn() }
 
-/** Drop everything. Called on sign-out so no data outlives the session. */
+/**
+ * Drop everything. Called on sign-out so no data outlives the session.
+ *
+ * BOTH unsubscribes must run. `e.unsub` is the AUTH observer; `e.snap` is the
+ * Firestore listener. Closing only the first leaves the onSnapshot stream
+ * attached, and `live.clear()` below then drops the last reference to it — so
+ * it can never be closed and keeps billing reads for the life of the page.
+ * That leak was costing ~9,000 reads per sign-out cycle on outreachContacts.
+ */
 export function clearAllCaches() {
-  for (const e of live.values()) { if (e.unsub) e.unsub(); e.rows = null; notify(e) }
+  for (const e of live.values()) {
+    if (e.unsub) e.unsub()   // auth observer
+    if (e.snap) e.snap()     // the Firestore listener itself
+    e.snap = null
+    e.rows = null
+    notify(e)
+  }
   live.clear()
   for (const e of cached.values()) { e.rows = null; e.inflight = null; notify(e) }
   cached.clear()
@@ -117,7 +131,18 @@ export function useLiveCollection(path, { constraints = [], sort = null, enabled
 
     if (!e.unsub) {
       e.unsub = auth.onAuthStateChanged((u) => {
-        if (!u) { e.rows = []; e.loading = false; notify(e); return }
+        if (!u) {
+          // Signed out: close the stream rather than stranding it.
+          if (e.snap) { e.snap(); e.snap = null }
+          e.uid = null
+          e.rows = []; e.loading = false; notify(e); return
+        }
+        // onAuthStateChanged also fires on silent ID-token refresh (~hourly).
+        // Without this guard each refresh opened a SECOND listener on the same
+        // collection and re-billed its full initial sync, so an idle open tab
+        // cost ~9,000 reads/hour on outreachContacts and grew without bound.
+        if (e.snap && e.uid === u.uid) return
+        if (e.snap) { e.snap(); e.snap = null }
         e.uid = u.uid
         e.snap = onSnapshot(
           query(collection(db, key), ...constraintsRef.current),
