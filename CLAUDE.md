@@ -489,7 +489,7 @@ All shared UI primitives are in `src/components/UI.jsx`:
 - `Select` — styled `<select>`; **has `width: 100%` by default** — always pass `style={{ width: 'auto' }}` when used inside a flex-wrap filter bar, or it will stretch full-width on wrap
 - `Badge` — coloured label with `color` prop (`blue`/`amber`/`green`/`gray`/`red`)
 - `Modal` — portal modal with `open`, `onClose`, `title`, `width`
-- `Table` — virtualised table with `headers`, `rows`, `onRowContextMenu`
+- `Table` — plain table with `headers`, `rows`, `onRowContextMenu`. **Not virtualised** — it renders one `<tr>` per row, so the caller must page or cap the list before passing it in (Alum Base pages at 50, Outreach at 30)
 - `PageHeader` — page title + subtitle
 
 ---
@@ -766,6 +766,24 @@ Actions: `writeIntel`, `uploadIntel`, `deleteIntel` in `permissions.js`. Page `i
 `useIntel.js` builds an in-memory list of company names from `/students` where `_placed_final` or `_placed_summer` is true and the placement date is within the last 2 calendar years. Each intel record gets `_iiftStatus: 'at_iift' | 'gap'` attached at read time by the exported `classifyIiftStatus(record, iiftNames)` — this is never stored in Firestore.
 
 Matching goes through **`companyMatch.js → matchTier()`**, accepting `'exact'` and `'high'` and rejecting `'weak'`/`null`. It was previously `intel.js → fuzzyMatch()`, which matched on any shared ≥4-character token and therefore counted unrelated companies as placed at IIFT ("State Bank of India" via "ICICI Bank", "Power Finance Corporation" via "SABIC"). `CompanyDrawer.jsx`'s IIFT History tab already used `matchTier`, so the two answers in that drawer now agree.
+
+The join does **not** compare every record against every placed name. That was
+1.18M `matchTier` calls and froze the page for 1.1-1.7 s on every recompute.
+`buildBenchmarkIndex()` / `matchesBenchmark()` in `companyMatch.js` propose a
+small candidate set per record and run the **unchanged** `matchTier` on those —
+measured 1,148 ms → 7.6 ms at a realistic 17% match rate, with zero
+classification changes. The three candidate sources (shared token, alias
+partner, shared squashed prefix) are each load-bearing: `matchTier` rules 4 and
+6 fire with **no shared token at all** ("EY"/"Ernst and Young"), and rule 5
+fires with no shared token either. Drop one and companies silently stop
+matching. `src/__tests__/benchmarkIndex.test.js` runs the old exhaustive scan
+alongside the index and asserts they never disagree — if you add a `matchTier`
+rule that can fire on some other basis, add a candidate source for it or that
+test will fail.
+
+`classifyIiftStatus(record, …)` accepts **either** a plain array of names or a
+prebuilt index. Keep the array form: `intel.test.js` and `pipeline.test.js`
+both call it that way.
 
 `fuzzyMatch` is retained, unchanged, for the drawer's **All Records** tab only — a different question (which intel rows describe the same recruiter), where a human reads the list. Do not reuse it for benchmark or cross-source matching; new matching logic belongs in `companyMatch.js`.
 

@@ -157,7 +157,7 @@ rules alone can enforce this.
 The prompt says "use your own judgement on integration" and you asked for best
 practice over the prompt's letter.
 
-- **Virtualised table, not 50-row pages.** The prompt specifies a numbered pager with page-size options. With 10k rows and the existing virtualised `Table` in `UI.jsx`, continuous scroll is faster and removes the whole class of "did my filter reset my page" bugs. I keep the prompt's *invariant* — opening a profile never loses scroll/filter/sort.
+- **~~Virtualised table, not 50-row pages.~~ NOT WHAT SHIPPED.** This bullet planned continuous scroll over a virtualised `Table`. Both halves were wrong: `Table` in `UI.jsx` has never been virtualised (it renders one `<tr>` per row), and the page shipped with the prompt's numbered pager after all — `AlumBasePage.jsx` defaults to 50 rows with a `Pager` and page-size options. Paging is also what keeps the plain `Table` viable at 22k rows. The prompt's *invariant* is kept: opening a profile never loses scroll/filter/sort.
 - **Contacts revealed per-field, not dumped.** Even with `alum.contacts`, the row shows a presence icon; the number appears in the profile behind a copy action. Reading one number is a normal act; the UI should not render 10,000 of them into the DOM where a select-all copies the corpus.
 - **Debounced search at 250 ms** (as specified) over a precomputed `searchText`, client-side after the initial load.
 - **No "Preview as PC".** It implies a client-side permission switch, which invites exactly the "hidden button = secure" mistake the spec warns against. An admin can read the matrix in Team Access instead.

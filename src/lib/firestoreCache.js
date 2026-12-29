@@ -13,7 +13,7 @@ import { db, auth } from './firebase'
  *   }, [])
  *
  * so switching tabs tore the listener down and refetched from scratch —
- * ~23,000 documents across alumni (10,036), outreachContacts (9,035),
+ * ~35,000 documents across alumni (22,427), outreachContacts (9,035),
  * intel (3,260), students (492) and opportunities (198). That is both the
  * slowness and a per-read bill.
  *
@@ -31,8 +31,16 @@ import { db, auth } from './firebase'
  *                         session for 3,260 rarely-edited rows is waste.
  *
  * Both are keyed by uid and cleared on sign-out, so a second user on the same
- * browser never sees the first one's data. Both share an in-flight promise, so
- * two components mounting together make one request rather than two.
+ * browser never sees the first one's data IN THESE MAPS. That guarantee stops
+ * here: the Firestore IndexedDB cache underneath is keyed by project, not by
+ * user, and nothing in this app calls clearIndexedDbPersistence() on sign-out.
+ * clearAllCaches() below empties these two Maps only. It is safe today because
+ * every read goes to the server, so a cleared Map means a refetch that the
+ * rules are evaluated against — but anything that starts reading from the
+ * persistent cache would bypass that, and must clear it on sign-out.
+ *
+ * Both share an in-flight promise, so two components mounting together make
+ * one request rather than two.
  */
 
 // ── Shared state ─────────────────────────────────────────────────────────────

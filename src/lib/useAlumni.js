@@ -11,19 +11,27 @@ import { overallCallStatus } from './alumni'
  *
  * LOADING STRATEGY — the one architectural decision that defines this screen.
  *
- * ~10,000 alumni is 2 MB of lean row data. Three options:
+ * 22,427 alumni is roughly 30 MB of lean row data. Three options:
  *
- *  a) onSnapshot on the whole collection — 10k live reads held open, re-billed
+ *  a) onSnapshot on the whole collection — 22k live reads held open, re-billed
  *     on reconnect, and a heavy socket for data that changes a few times a day.
  *  b) Server-side paging — cheap, but every keystroke becomes a round trip, so
  *     search can never feel instant, and 57 cohort filters each need an index.
- *  c) ONE getDocs into the Firestore IndexedDB cache (already enabled in
- *     firebase.js), then filter, sort and page in memory.
+ *  c) ONE getDocs, then filter, sort and page in memory.
  *
- * (c) wins decisively here: the first load costs 10k reads once, after which
- * the persistent cache serves repeat opens from disk with ~0 reads and no
- * network. Filtering 10k objects in memory is sub-millisecond, so search is
- * genuinely instant rather than "fast for a network app".
+ * (c) wins on interaction: filtering 22k objects in memory is sub-millisecond,
+ * so search is genuinely instant rather than "fast for a network app".
+ *
+ * WHAT THIS DOES NOT DO. An earlier version of this comment claimed the
+ * Firestore IndexedDB cache (enabled in firebase.js) then serves repeat opens
+ * from disk at ~0 reads. It does not. `getDocs` is documented to wait for the
+ * server when online, so every fresh session re-reads all 22k documents; the
+ * persistent cache is written but never read from. Making it cache-first is a
+ * real win but NOT a drop-in change — `getDocsFromCache` can silently return a
+ * partial result with no completeness flag (it would render a subset of the
+ * directory as if whole), and Firestore's IndexedDB is keyed by project rather
+ * than by user and is never cleared on sign-out, so a local cache read is
+ * evaluated against no Firestore rule at all. Both must be solved first.
  *
  * Live collaboration does not need the big collection: assignments, comments
  * and call logs are small and DO get onSnapshot, so two PCs see each other's
