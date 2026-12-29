@@ -1,8 +1,12 @@
 {
   "name": "functions",
   "description": "PlacementOS Cloud Functions",
-  "scripts": { "deploy": "firebase deploy --only functions" },
-  "engines": { "node": "20" },
+  "scripts": {
+    "deploy": "firebase deploy --only functions"
+  },
+  "engines": {
+    "node": "22"
+  },
   "main": "index.js",
   "dependencies": {
     "firebase-admin": "^12.0.0",
