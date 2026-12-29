@@ -350,6 +350,95 @@ export function Spinner() {
   )
 }
 
+// ── Loading feedback ─────────────────────────────────────────────────────────
+/**
+ * WHY THERE IS NO PERCENTAGE HERE.
+ *
+ * A determinate progress bar needs to know the total up front. Firestore does
+ * not give us one: getDocs() resolves from a single snapshot callback, and
+ * onSnapshot deliberately buffers documents and emits nothing until the whole
+ * query is current. There is no count, no "n of m", and no completeness flag
+ * anywhere in the snapshot metadata. The only way to get a real percentage is
+ * to fetch in sequential cursor-paged chunks, which makes the load SLOWER and
+ * adds a half-loaded failure state. A timer-driven bar that fills on a guess
+ * is worse than no bar: it states a fact we do not have.
+ *
+ * So loading is communicated by showing the shape of what is coming
+ * (SkeletonRows) plus a plain status line, then the real count on arrival.
+ */
+
+/**
+ * Placeholder rows that mirror the table they stand in for.
+ *
+ * aria-hidden because it carries no information — the status text lives
+ * outside it, in a role="status" region, which is what a screen reader
+ * announces. aria-busy alone is not honoured by most screen readers.
+ *
+ * Use only for a genuine wait (a one-off collection fetch). A skeleton for an
+ * operation that finishes in 2 ms is a flicker, not feedback.
+ */
+export function SkeletonRows({ rows = 12, cols = 6 }) {
+  return (
+    <div aria-hidden="true" style={{ padding: '0 2px' }}>
+      <style>{`
+        @keyframes alumShimmer { 0% { opacity: .55 } 50% { opacity: 1 } 100% { opacity: .55 } }
+        @media (prefers-reduced-motion: reduce) {
+          .alum-skeleton { animation: none !important }
+        }
+      `}</style>
+      {Array.from({ length: rows }).map((_, r) => (
+        <div
+          key={r}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 16,
+            padding: '11px 14px', borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div
+            className="alum-skeleton"
+            style={{
+              width: 28, height: 28, borderRadius: 999, background: 'var(--surface2)',
+              animation: 'alumShimmer 1.4s ease-in-out infinite',
+              animationDelay: `${r * 60}ms`, flexShrink: 0,
+            }}
+          />
+          {Array.from({ length: cols }).map((_, c) => (
+            <div
+              key={c}
+              className="alum-skeleton"
+              style={{
+                height: 9, borderRadius: 4, background: 'var(--surface2)',
+                flex: c === 0 ? '0 0 170px' : '1 1 0',
+                animation: 'alumShimmer 1.4s ease-in-out infinite',
+                animationDelay: `${r * 60 + c * 40}ms`,
+              }}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The status line that goes above a skeleton. Polite, never assertive, and
+ * deliberately static text — a ticking counter in a live region makes a screen
+ * reader talk over itself.
+ */
+export function LoadingStatus({ children, style = {} }) {
+  return (
+    <div
+      role="status"
+      style={{
+        marginBottom: 12, fontSize: 'var(--text-sm)', color: 'var(--text-3)',
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
 // TabBar — unified tab switcher used across Dashboard, Placed, Analytics
 // tabs: [{ key, label, color? }]  color overrides the accent for the active underline (e.g. 'var(--amber)')
 export function TabBar({ tabs, active, onChange, style = {} }) {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
-import { PageHeader, Btn, Badge, Spinner, Modal } from '../components/UI'
+import { PageHeader, Btn, Badge, Modal, SkeletonRows, LoadingStatus } from '../components/UI'
 import { usePermissions } from '../lib/usePermissions'
 import { useAuth } from '../lib/AuthContext'
 import {
@@ -235,7 +235,10 @@ export default function OutreachPage() {
     }).catch(() => {})
   }
 
-  if (loading) return <Spinner />
+  // No early return on `loading`. Returning a bare <Spinner/> here replaced the
+  // entire page — header, budget chip, export, the lot — so a slow fetch looked
+  // like a blank screen rather than Outreach still loading. The shell renders
+  // immediately; only the contact list waits.
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -272,8 +275,8 @@ export default function OutreachPage() {
               </span>
               reveals today
             </button>
-            <Badge color="blue">{contacts.length} contacts</Badge>
-            <Btn size="sm" variant="ghost" onClick={exportContacts} disabled={!contacts.length} title={contacts.length ? 'Export all contacts to Excel' : 'No contacts to export'}>
+            <Badge color={loading ? 'gray' : 'blue'}>{loading ? 'Loading…' : `${contacts.length} contacts`}</Badge>
+            <Btn size="sm" variant="ghost" onClick={exportContacts} disabled={loading || !contacts.length} title={loading ? 'Still loading contacts' : contacts.length ? 'Export all contacts to Excel' : 'No contacts to export'}>
               <Download size={13} /> Export Excel
             </Btn>
           </div>
@@ -556,8 +559,16 @@ export default function OutreachPage() {
           </div>
         )}
 
-        {/* Contacts / company views */}
-        {filteredContacts.length === 0 ? (
+        {/* Contacts / company views.
+            `loading` is checked FIRST: without it an in-flight fetch falls
+            through to "No enriched contacts yet", which asserts something we do
+            not yet know. */}
+        {loading ? (
+          <div>
+            <LoadingStatus>Loading contacts…</LoadingStatus>
+            <SkeletonRows rows={8} cols={4} />
+          </div>
+        ) : filteredContacts.length === 0 ? (
           <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-3)', fontSize: 14 }}>
             {contacts.length === 0 ? 'No enriched contacts yet.' : 'No contacts match your search.'}
           </div>

@@ -300,52 +300,11 @@ export function Chip({ active, onClick, children, title }) {
 
 // ── Skeleton ─────────────────────────────────────────────────────────────────
 /**
- * Shown only for a genuine wait (the one-off directory fetch). A skeleton for
- * an operation that completes in 2 ms is a flicker, not feedback, so the list
- * never uses one for filtering.
+ * SkeletonRows now lives in UI.jsx — Intel and Outreach need the same thing,
+ * and a loading placeholder is not alum-specific. Re-exported here so the
+ * original import path keeps working.
  */
-export function SkeletonRows({ rows = 12, cols = 6 }) {
-  return (
-    <div aria-hidden="true" style={{ padding: '0 2px' }}>
-      <style>{`
-        @keyframes alumShimmer { 0% { opacity: .55 } 50% { opacity: 1 } 100% { opacity: .55 } }
-        @media (prefers-reduced-motion: reduce) {
-          .alum-skeleton { animation: none !important }
-        }
-      `}</style>
-      {Array.from({ length: rows }).map((_, r) => (
-        <div
-          key={r}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 16,
-            padding: '11px 14px', borderBottom: '1px solid var(--border)',
-          }}
-        >
-          <div
-            className="alum-skeleton"
-            style={{
-              width: 28, height: 28, borderRadius: 999, background: 'var(--surface2)',
-              animation: 'alumShimmer 1.4s ease-in-out infinite',
-              animationDelay: `${r * 60}ms`, flexShrink: 0,
-            }}
-          />
-          {Array.from({ length: cols }).map((_, c) => (
-            <div
-              key={c}
-              className="alum-skeleton"
-              style={{
-                height: 9, borderRadius: 4, background: 'var(--surface2)',
-                flex: c === 0 ? '0 0 170px' : '1 1 0',
-                animation: 'alumShimmer 1.4s ease-in-out infinite',
-                animationDelay: `${r * 60 + c * 40}ms`,
-              }}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  )
-}
+export { SkeletonRows, LoadingStatus } from './UI'
 
 // ── Toast ────────────────────────────────────────────────────────────────────
 /**

@@ -188,16 +188,11 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
     return pcs.find((p) => String(p.email || '').toLowerCase() === email)?.id || null
   }, [pcs, user])
 
-  if (loading && alumni.length === 0) {
-    return (
-      <div style={{ flex: 1, overflow: 'auto', padding: '14px 24px' }}>
-        <div style={{ marginBottom: 12, fontSize: 'var(--text-sm)', color: 'var(--text-3)' }}>
-          Loading the alumni directory…
-        </div>
-        <SkeletonRows rows={14} cols={5} />
-      </div>
-    )
-  }
+  // The directory is still arriving. This used to early-return a skeleton in
+  // place of the WHOLE page, so the stats, search box, sort and filters all
+  // vanished and then appeared — the same flaw as Outreach's bare spinner. The
+  // shell now renders immediately and only the row list waits.
+  const firstLoad = loading && alumni.length === 0
 
   if (error) {
     return (
@@ -225,22 +220,22 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
         display: 'flex', gap: 8, flexWrap: 'wrap', padding: '10px 24px',
         borderBottom: '1px solid var(--border)', background: 'var(--surface2)',
       }}>
-        <StatChip label="Total alumni" value={stats.total} active={nFilters === 0 && !query}
+        <StatChip loading={firstLoad} label="Total alumni" value={stats.total} active={nFilters === 0 && !query}
           onClick={clearAll} />
-        <StatChip label="With LinkedIn" value={stats.linkedin} active={filters.hasLinkedin}
+        <StatChip loading={firstLoad} label="With LinkedIn" value={stats.linkedin} active={filters.hasLinkedin}
           onClick={() => set({ hasLinkedin: !filters.hasLinkedin })} icon={Linkedin} />
         {canSeeContacts ? (
-          <StatChip label="Phone or email" value={stats.contactable} active={filters.hasPhone || filters.hasEmail}
+          <StatChip loading={firstLoad} label="Phone or email" value={stats.contactable} active={filters.hasPhone || filters.hasEmail}
             onClick={() => {
               const on = filters.hasPhone || filters.hasEmail
               set({ hasPhone: !on, hasEmail: false })
             }} icon={Phone} />
         ) : null}
-        <StatChip label="Assigned" value={stats.assigned} active={filters.pcId === '__any'}
+        <StatChip loading={firstLoad} label="Assigned" value={stats.assigned} active={filters.pcId === '__any'}
           onClick={() => set({ pcId: filters.pcId === '__any' ? '' : '__any' })} icon={Users} />
-        <StatChip label="Do not contact" value={stats.dnc} active={filters.onlyDnc}
+        <StatChip loading={firstLoad} label="Do not contact" value={stats.dnc} active={filters.onlyDnc}
           onClick={() => set({ onlyDnc: !filters.onlyDnc })} icon={PhoneOff} tone="red" />
-        <StatChip label="Commented" value={stats.comments} active={filters.hasComments}
+        <StatChip loading={firstLoad} label="Commented" value={stats.comments} active={filters.hasComments}
           onClick={() => set({ hasComments: !filters.hasComments })} icon={MessageSquare} />
       </div>
 
@@ -253,7 +248,7 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
           value={rawQuery}
           onChange={setRawQuery}
           placeholder="Search name, company, role, location…  ( / to focus )"
-          resultCount={sorted.length}
+          resultCount={firstLoad ? null : sorted.length}
           busy={searching}
         />
         <select
@@ -367,21 +362,36 @@ function Directory({ user, canSeeContacts, canAssign, prefs }) {
       ) : null}
 
       {/* Result line */}
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 8,
-        padding: '7px 24px', borderBottom: '1px solid var(--border)',
-        fontSize: 'var(--text-sm)', color: 'var(--text-2)',
-      }}>
-        <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-          {sorted.length.toLocaleString('en-IN')}
-        </strong>
-        <span>of {stats.total.toLocaleString('en-IN')} alumni</span>
-        {searching ? <span style={{ color: 'var(--text-3)' }}>· searching…</span> : null}
+      {/* NOT a live region. The count here changes on every keystroke, and a
+          role="status" wrapper would make a screen reader announce "1,204 of
+          22,427", "87 of 22,427"... on each one — the ticking-counter problem.
+          SearchBox already reports the result count politely and debounced.
+          Only the one-off loading message below is announced. */}
+      <div
+        style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '7px 24px', borderBottom: '1px solid var(--border)',
+          fontSize: 'var(--text-sm)', color: 'var(--text-2)',
+        }}
+      >
+        {firstLoad ? (
+          <span role="status">Loading the alumni directory…</span>
+        ) : (
+          <>
+            <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+              {sorted.length.toLocaleString('en-IN')}
+            </strong>
+            <span>of {stats.total.toLocaleString('en-IN')} alumni</span>
+            {searching ? <span style={{ color: 'var(--text-3)' }}>· searching…</span> : null}
+          </>
+        )}
       </div>
 
       {/* List */}
       <div ref={listRef} style={{ flex: 1, overflow: 'auto', minHeight: 0, overscrollBehavior: 'contain' }}>
-        {sorted.length === 0 ? (
+        {firstLoad ? (
+          <SkeletonRows rows={14} cols={5} />
+        ) : sorted.length === 0 ? (
           <EmptyState query={query} nFilters={nFilters} onClear={clearAll} />
         ) : (
           <AlumTable
@@ -449,15 +459,20 @@ const yearInput = {
   fontVariantNumeric: 'tabular-nums',
 }
 
-function StatChip({ label, value, active, onClick, icon: Icon, tone }) {
+function StatChip({ label, value, active, onClick, icon: Icon, tone, loading }) {
+  // While the directory is loading these counts are all 0, which is a number,
+  // not a blank — rendering it would state "0 alumni" as fact and offer a
+  // filter that matches nothing. Show a dash and disable the control instead.
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={loading ? undefined : onClick}
+      disabled={loading}
       aria-pressed={!!active}
       style={{
         display: 'inline-flex', alignItems: 'baseline', gap: 7,
-        padding: '7px 11px', fontFamily: 'inherit', cursor: 'pointer',
+        padding: '7px 11px', fontFamily: 'inherit',
+        cursor: loading ? 'default' : 'pointer',
         border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
         borderRadius: 'var(--radius)',
         background: active ? 'var(--accent-bg)' : 'var(--surface)',
@@ -473,7 +488,7 @@ function StatChip({ label, value, active, onClick, icon: Icon, tone }) {
         color: active ? 'var(--accent-text)' : 'var(--text)',
         fontVariantNumeric: 'tabular-nums', lineHeight: 1,
       }}>
-        {value.toLocaleString('en-IN')}
+        {loading ? '—' : value.toLocaleString('en-IN')}
       </span>
       <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-3)', whiteSpace: 'nowrap' }}>
         {label}
