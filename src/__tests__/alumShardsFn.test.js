@@ -42,16 +42,24 @@ describe('writer/reader parity — the two copies must not drift', () => {
   it('fields that change DURING a calling session are live', () => {
     // These move while a PC member works a list; a stale value would show
     // someone as uncalled right after they were called.
-    for (const f of ['callStatus', 'callCount', 'doNotContact']) {
+    //
+    // `commentCount` belongs here too: AlumProfilePanel posts a note and logs
+    // a call from the SAME panel, so a note is written in the same sitting as
+    // the call. This test previously asserted the opposite, on the premise
+    // that comments were "edited outside a calling session" — that premise was
+    // wrong. The overlay already fetches this alum's doc for callStatus, so
+    // carrying commentCount costs no extra reads.
+    for (const f of ['callStatus', 'callCount', 'doNotContact', 'commentCount']) {
       expect(fn.LIVE_FIELDS).toContain(f)
     }
   })
 
-  it('fields edited outside a calling session need no overlay', () => {
-    for (const f of ['manualPcIds', 'commentCount']) {
-      expect(fn.SHARD_FIELDS).toContain(f)
-      expect(fn.LIVE_FIELDS).not.toContain(f)
-    }
+  it('assignment changes need no overlay', () => {
+    // manualPcIds is set on the Assignment tab, not while calling, and the
+    // Assignment tab reads its own data. A rebuild-latency stale value there
+    // is acceptable; keeping it out of the overlay keeps the overlay narrow.
+    expect(fn.SHARD_FIELDS).toContain('manualPcIds')
+    expect(fn.LIVE_FIELDS).not.toContain('manualPcIds')
   })
 
   it('produces byte-identical shards to the client helper', () => {

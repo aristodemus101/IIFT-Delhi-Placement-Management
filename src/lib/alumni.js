@@ -798,7 +798,7 @@ export const SHARD_FIELDS = [
  * the last rebuild, so its size is bounded by edit rate, not corpus size.
  */
 export const LIVE_FIELDS = [
-  'callStatus', 'callCount', 'doNotContact',
+  'callStatus', 'callCount', 'doNotContact', 'commentCount',
 ]
 
 /** Default rows per shard. 463-byte rows x 400 = ~181 KiB, well under 1 MiB. */
@@ -855,7 +855,7 @@ export function mergeShards(shards, liveById = new Map()) {
         callStatus:   live?.callStatus   ?? row.callStatus   ?? '',
         callCount:    live?.callCount    ?? row.callCount    ?? 0,
         doNotContact: live?.doNotContact ?? row.doNotContact ?? false,
-        commentCount: row.commentCount ?? 0,
+        commentCount: live?.commentCount ?? row.commentCount ?? 0,
         manualPcIds:  row.manualPcIds  ?? [],
       })
     }

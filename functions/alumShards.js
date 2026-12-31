@@ -27,7 +27,7 @@ const SHARD_FIELDS = [
  * size tracks the edit rate rather than the corpus.
  */
 const LIVE_FIELDS = [
-  'callStatus', 'callCount', 'doNotContact',
+  'callStatus', 'callCount', 'doNotContact', 'commentCount',
 ]
 
 const SHARD_SIZE = 400
@@ -110,3 +110,61 @@ function mayRebuild(lastBuiltMs, nowMs = Date.now()) {
 module.exports.shouldPublish = shouldPublish
 module.exports.mayRebuild = mayRebuild
 module.exports.MIN_REBUILD_GAP_MS = MIN_REBUILD_GAP_MS
+
+// ── Call status (ported from src/lib/alumni.js) ───────────────────────────────
+/**
+ * Statuses strongest-first. MUST stay identical to CALL_STATUSES in
+ * src/lib/alumni.js — the client renders a badge from the value this ranking
+ * produces, so a divergence shows users a different status than the one the
+ * trigger stored. alumCounters.test.js pins the two lists together.
+ */
+const CALL_STATUSES = [
+  'Do not contact',
+  'Not interested',
+  'Positive',
+  'Spoke',
+  'Asked for mail',
+  'Call back',
+  'Messaged',
+  'Wrong / no number',
+  'Did not pick up',
+  'Not called yet',
+]
+
+const STATUS_RANK = new Map(CALL_STATUSES.map((s, i) => [s, i]))
+
+/**
+ * The strongest status across a set of call-log entries.
+ *
+ * Returns '' when there is no call information at all — distinct from
+ * 'Not called yet', which is a status somebody actually recorded. Unknown
+ * statuses are ignored rather than ranked, so a bad value cannot win.
+ */
+function overallCallStatus(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return ''
+  let best = null
+  let bestRank = Infinity
+  for (const e of entries) {
+    const status = typeof e === 'string' ? e : e && e.status
+    const rank = STATUS_RANK.get(status)
+    if (rank === undefined) continue
+    if (rank < bestRank) { bestRank = rank; best = status }
+  }
+  return best || ''
+}
+
+/**
+ * Count the comments a reader would actually see.
+ *
+ * useAlumComments filters `deleted !== true`, so the badge must count the same
+ * set. Counting every document would show a number the thread cannot justify
+ * once a note is soft-deleted.
+ */
+function visibleCommentCount(docs) {
+  if (!Array.isArray(docs)) return 0
+  return docs.filter((d) => d && d.deleted !== true).length
+}
+
+module.exports.CALL_STATUSES = CALL_STATUSES
+module.exports.overallCallStatus = overallCallStatus
+module.exports.visibleCommentCount = visibleCommentCount

@@ -4,7 +4,7 @@ import {
   setDoc, updateDoc, addDoc, deleteDoc, serverTimestamp, writeBatch, Timestamp,
 } from 'firebase/firestore'
 import { db, auth } from './firebase'
-import { overallCallStatus, mergeShards } from './alumni'
+import { mergeShards } from './alumni'
 
 /**
  * Alum Base data layer.
@@ -143,6 +143,7 @@ async function loadDirectory() {
         callStatus: v.callStatus ?? '',
         callCount: v.callCount ?? 0,
         doNotContact: v.doNotContact ?? false,
+        commentCount: v.commentCount ?? 0,
       })
     })
   }
@@ -449,11 +450,17 @@ export async function deleteAlumComment(alumniId, commentId) {
 }
 
 /**
- * Log a call and recompute the alum's overall status.
+ * Log a call. `callStatus` / `callCount` on the alum doc are maintained by the
+ * `onAlumCallWritten` trigger, NOT here.
  *
- * The status is derived from every call entry by priority (strongest wins), so
- * it is recomputed from the full set rather than overwritten with the newest —
- * logging "Did not pick up" after "Positive" must not downgrade the alum.
+ * This used to write them from the client, which silently failed for most of
+ * the people who log calls: firestore.rules permits an alum-doc update only for
+ * admin|officer (`canWriteAlumni`) or a do-not-contact toggle
+ * (`onlyDncFieldsChanged`), and `callStatus`/`callCount` are in neither. A
+ * plain `committee` member — who may log calls — had the entry save and the
+ * status update denied, so the alum's status never moved. The status is derived
+ * from the full call set by priority (strongest wins), so the server recomputes
+ * it from the subcollection; see functions/index.js.
  */
 export async function logAlumCall(alumniId, { status, note }) {
   const uid = auth.currentUser?.uid
@@ -464,14 +471,6 @@ export async function logAlumCall(alumniId, { status, note }) {
     status,
     note: String(note || '').trim().slice(0, 2000),
     loggedAt: serverTimestamp(),
-  })
-  const snap = await getDocs(collection(db, ALUMNI, alumniId, 'calls'))
-  const statuses = snap.docs.map((d) => d.data()?.status).filter(Boolean)
-  await updateDoc(doc(db, ALUMNI, alumniId), {
-    callStatus: overallCallStatus(statuses),
-    callCount: statuses.length,
-    updatedAt: serverTimestamp(),
-    updatedBy: uid,
   })
 }
 

@@ -828,10 +828,27 @@ const shards                = require('./alumShards')
 const SHARD_COLL = 'alumDirectoryShards'
 const DIRTY_DOC  = 'config/alumShardState'
 
-/** Fields that live in a shard. A change to anything else need not rebuild. */
+/**
+ * Fields whose change must force a shard rebuild.
+ *
+ * SHARD_FIELDS minus LIVE_FIELDS. The live fields are deliberately EXCLUDED:
+ * they are sharded (so the overlay stays bounded by edit rate) but the client
+ * overlay re-reads them for every alum touched since the last build, so a
+ * stale shard copy of one is corrected on read and costs nothing.
+ *
+ * Including them here is a costly mistake rather than a conservative one:
+ * `callStatus`, `callCount` and `commentCount` are in SHARD_FIELDS, so a
+ * single logged call would mark the directory dirty and the next tick would
+ * re-read all 22,427 alum documents — reintroducing exactly the cost the
+ * sharding removed, on the single most common committee action.
+ */
+const REBUILD_FIELDS = shards.SHARD_FIELDS.filter(
+  (f) => !shards.LIVE_FIELDS.includes(f),
+)
+
 function staticFieldsChanged(before, after) {
   if (!before || !after) return true          // create or delete
-  for (const f of shards.SHARD_FIELDS) {
+  for (const f of REBUILD_FIELDS) {
     const a = before[f]
     const b = after[f]
     if (JSON.stringify(a) !== JSON.stringify(b)) return true
@@ -845,9 +862,9 @@ exports.onAlumWritten = onDocumentWritten(
     const before = event.data?.before?.data() || null
     const after  = event.data?.after?.data() || null
 
-    // Logging a call or toggling do-not-contact changes only LIVE fields,
-    // which the client reads off the alum doc. No rebuild needed — this is
-    // what keeps routine committee work from triggering 22k-doc rebuilds.
+    // Logging a call, posting a note or toggling do-not-contact changes only
+    // LIVE fields, which the client overlay re-reads. No rebuild needed — this
+    // is what keeps routine committee work from triggering 22k-doc rebuilds.
     if (!staticFieldsChanged(before, after)) return
 
     await getFirestore().doc(DIRTY_DOC).set(
@@ -938,5 +955,121 @@ exports.rebuildAlumShards = onSchedule(
     }, { merge: true })
 
     console.log(`alum shards: ${records.length} alumni -> ${built.length} shards, ${written} written`)
+  },
+)
+
+// ── Derived counters on the alum doc ─────────────────────────────────────────
+/**
+ * WHY THESE EXIST.
+ *
+ * `commentCount`, `callStatus` and `callCount` live on the alum document so the
+ * directory can show a badge and filter on them without reading every
+ * subcollection (22,427 alumni x 2 subcollections is not a page load). They are
+ * DERIVED values, and the client cannot be the one to write them:
+ *
+ *   firestore.rules allows an alum-doc update only for `canWriteAlumni()`
+ *   (admin | officer) or a PC member changing ONLY the do-not-contact fields
+ *   (`onlyDncFieldsChanged`). `commentCount`, `callStatus` and `callCount` are
+ *   not in that allow-list. So a plain `committee` member — who MAY post a
+ *   comment (`canCommentAlumni`) and MAY log a call (`canLogAlumCalls`) — had
+ *   the subcollection write succeed and the parent update denied. The entry
+ *   saved; the badge and status silently never moved.
+ *
+ * Widening the rule was the wrong fix: it would let any PC member write an
+ * arbitrary number into a field the UI presents as a fact, and a
+ * client-maintained counter drifts whenever the second write fails. These
+ * triggers are authoritative instead, so the client never writes them at all.
+ *
+ * Both RECOUNT from the subcollection rather than using FieldValue.increment:
+ * the figure must match what the reader sees (`deleted !== true` for comments,
+ * strongest-status-wins for calls), and an increment cannot tell a soft-delete
+ * from any other field edit. A recount is self-healing — it converges on the
+ * truth even if an event is lost or delivered twice, which matters because
+ * Eventarc delivery is at-least-once.
+ */
+
+/** Recount a counter field and write it only when the value actually moved. */
+/**
+ * Cap on how many subcollection entries a recount reads.
+ *
+ * A recount reads the alum's whole thread, so cost per write grows with that
+ * alum's history: N entries on one alum cost O(N^2) reads over the campaign.
+ * In practice a thread is a handful of entries, but the bound must not be the
+ * data's good manners. Beyond this the figures are clamped (see below) rather
+ * than paid for.
+ */
+const COUNTER_SCAN_LIMIT = 300
+
+/**
+ * Recompute a derived counter from its subcollection and write it only if it
+ * moved.
+ *
+ * Runs inside a transaction: two call logs landing on the same alum
+ * concurrently would otherwise both read the pre-write count and both persist
+ * the lower figure, leaving no pending event to correct the last one. The
+ * transaction makes the read-recount-write atomic, so the loser retries
+ * against the committed state.
+ */
+async function syncAlumCounter(alumniId, subcollection, compute) {
+  const db = getFirestore()
+  const alumRef = db.doc(`alumni/${alumniId}`)
+  const subRef = db.collection(`alumni/${alumniId}/${subcollection}`)
+    .limit(COUNTER_SCAN_LIMIT)
+
+  await db.runTransaction(async (tx) => {
+    // Reads first: Firestore transactions forbid a read after a write.
+    const alumSnap = await tx.get(alumRef)
+
+    // The alum doc may be gone (deleted corpus, test fixture). Writing here
+    // would resurrect it as a partial document holding nothing but counters.
+    if (!alumSnap.exists) return
+
+    const snap = await tx.get(subRef)
+    const next = compute(snap.docs.map((d) => d.data()))
+    const current = alumSnap.data() || {}
+
+    // No-op guard: only write when a value actually moved. Editing a comment's
+    // body, or any subcollection write that leaves the derived figures alone,
+    // must not touch the alum doc at all — each write here re-fires
+    // onAlumWritten.
+    const unchanged = Object.keys(next).every(
+      (k) => JSON.stringify(current[k]) === JSON.stringify(next[k]),
+    )
+    if (unchanged) return
+
+    // `updatedAt` MUST be stamped, not a private counter field. The client's
+    // shard overlay selects alumni with `updatedAt > lastShardBuild` to correct
+    // rows changed since the last rebuild (see loadDirectory in
+    // src/lib/useAlumni.js). A counter written without moving `updatedAt` is
+    // invisible to that query, so a freshly logged call would keep showing its
+    // stale status until the next rebuild — up to 30 minutes later.
+    //
+    // This re-fires onAlumWritten, but every field written here is in
+    // LIVE_FIELDS and therefore excluded from REBUILD_FIELDS, so it does NOT
+    // mark the shards dirty. That exclusion is what stops one logged call from
+    // costing a 22,427-document rebuild.
+    tx.set(alumRef, { ...next, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+  })
+}
+
+exports.onAlumCommentWritten = onDocumentWritten(
+  { region: 'asia-south1', document: 'alumni/{alumniId}/comments/{commentId}' },
+  async (event) => {
+    await syncAlumCounter(event.params.alumniId, 'comments', (docs) => ({
+      commentCount: shards.visibleCommentCount(docs),
+    }))
+  },
+)
+
+exports.onAlumCallWritten = onDocumentWritten(
+  { region: 'asia-south1', document: 'alumni/{alumniId}/calls/{callId}' },
+  async (event) => {
+    await syncAlumCounter(event.params.alumniId, 'calls', (docs) => {
+      const statuses = docs.map((d) => d && d.status).filter(Boolean)
+      return {
+        callStatus: shards.overallCallStatus(statuses),
+        callCount: statuses.length,
+      }
+    })
   },
 )
